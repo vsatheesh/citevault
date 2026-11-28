@@ -31,6 +31,8 @@ make setup
 
 CiteVault uses a 3-pane academic workspace:
 
+![CiteVault 3-Pane Workspace](docs/screenshots/workspace-overview.png)
+
 1. **Left Sidebar**
    - **Library Views**: *All References*, *Favorites*, *Unread*, and *Recently Added*.
    - **Collections**: Hierarchical folders for grouping papers by project, chapter, or topic.
@@ -51,6 +53,8 @@ CiteVault uses a 3-pane academic workspace:
 ## 3. Adding & Importing References
 
 Click **+ Add Reference** in the top toolbar to open the import dialog.
+
+![Add References Modal](docs/screenshots/import-modal.png)
 
 ### A. By Identifier (DOI, PMID, or arXiv ID)
 1. Select the **DOI / PMID / arXiv** tab.
@@ -127,6 +131,9 @@ Click **+ Add Reference** in the top toolbar to open the import dialog.
 ## 6. Citing & Exporting
 
 ### Single Reference Quick Copy
+
+![Cite Inspector Panel](docs/screenshots/cite-inspector.png)
+
 1. Select a reference and open the **Cite** tab in the Inspector.
 2. Pick a style (**APA 7th**, **Nature**, **IEEE**, **Chicago (Author-Date)**, or **MLA 9th**). All styles render 100% offline.
 3. Click **Copy** next to:
@@ -136,6 +143,9 @@ Click **+ Add Reference** in the top toolbar to open the import dialog.
    - **BibTeX Entry**
 
 ### Bulk Export
+
+![Export Citations Modal](docs/screenshots/export-modal.png)
+
 1. Click **Export** in the top toolbar (or check specific papers and click **Export Selected**).
 2. Choose the **Scope**: *Selected*, *Current View*, or *Entire Library*.
 3. Choose the **Format**:

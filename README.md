@@ -1,30 +1,67 @@
 # CiteVault
 
-A local-first, single-user reference management web application built with **FastAPI + SQLite (FTS5)** and **React + TypeScript**.
+A local-first reference management tool with both a **git-friendly CLI + Python library** (plain-text YAML records, SHA-256 PDF store, OA resolver, PDF validation, CI bibliography lint) and a **local 3-pane Web App** (FastAPI + SQLite FTS5 + React/TypeScript).
 
-See the full **[User Manual](USER_MANUAL.md)** for detailed instructions on importing papers, uploading/viewing PDFs, organizing collections and tags, and exporting citations.
+See the full **[User Manual](USER_MANUAL.md)** for detailed instructions on installation, importing papers, uploading/viewing PDFs, organizing collections and tags, and exporting citations.
+
+![CiteVault 3-Pane Workspace](docs/screenshots/workspace-overview.png)
 
 ## Features
-- **Smart Import**: Add papers by **DOI** (Crossref + OpenAlex fallback), **PMID** (PubMed E-utilities), or **arXiv ID** (arXiv Atom API), by drag-and-drop/pasting **BibTeX (`.bib`)** or **RIS (`.ris`)**, or via manual entry, with automatic duplicate detection.
-- **Organization & Instant Search**: Nested collections, color-coded tags, favorites, read status (`unread`, `reading`, `read`), batch actions, and sub-millisecond full-text search across titles, authors, abstracts, notes, DOIs, and tags via SQLite FTS5 (`⌘K` / `Ctrl+K`).
-- **Citation Export**: Export selected items, current view, or your entire library to **BibTeX**, **RIS**, **CSL-JSON**, or offline formatted bibliographies (**APA 7th, Nature, IEEE, Chicago, MLA 9th**).
-- **Portable Local Storage**: Everything lives in `./data/library.db` (configurable via `CITEVAULT_DATA_DIR` or `CITEVAULT_DB_PATH`).
+- **Smart Import**: Add papers by **DOI** (Crossref + OpenAlex fallback), **PMID** (PubMed E-utilities), **arXiv ID**, **PDF Upload** (auto-scans for DOI/arXiv & indexes full text), **BibTeX (`.bib`)**, or **RIS (`.ris`)**, with duplicate detection.
+- **Organization & Instant Search**: Nested collections, color-coded tags, favorites, read status (`unread`, `reading`, `read`), batch actions, and instant full-text search via SQLite FTS5 (`⌘K` / `Ctrl+K`).
+- **Offline Citation Formatting & Export**: Instant 1-click citations in **APA 7th, Nature, IEEE, Chicago, and MLA 9th**, LaTeX `\cite{key}`, and bulk export to **BibTeX**, **RIS**, and **CSL-JSON**.
+- **Git-Friendly CLI (v0 + v1)**: Plain-text YAML records (`records/<cite_key>.yaml`), SHA-256 content-addressed PDF store, polite cached OA resolver chain (Unpaywall, Europe PMC, OpenAlex, Semantic Scholar, Crossref, PMC), PDF validation gate, comparison-table export, and CI bibliography lint (`citevault lint`).
+
+## Screenshots
+
+| Add References (DOI / PMID / arXiv / PDF / BibTeX / RIS) | Live Offline Citations & BibTeX |
+| :---: | :---: |
+| ![Import Modal](docs/screenshots/import-modal.png) | ![Cite Inspector](docs/screenshots/cite-inspector.png) |
+
+| Bulk Export (BibTeX / RIS / CSL-JSON / Bibliography) |
+| :---: |
+| ![Export Modal](docs/screenshots/export-modal.png) |
 
 ## Quick Start
 
+### Local Web App
 ```bash
 # Install backend and frontend dependencies
 make setup
 
-# Run in development mode (backend :8420 + frontend :5173)
-make dev
-
-# Or build and serve as a single local app on http://127.0.0.1:8420
+# Build and serve as a single local app on http://127.0.0.1:8420
 make serve
+
+# Or run in development mode (backend :8420 + frontend :5173)
+make dev
 
 # Override the port if needed
 PORT=9000 make serve
+```
 
-# Run all backend & frontend tests
-make test
+### CLI Tool (Any Folder)
+```bash
+# Install the CLI globally from this repo
+uv tool install -e .
+
+# Initialize a git-ready library in any folder
+citevault init ~/my-references
+cd ~/my-references
+
+export CITEVAULT_EMAIL="you@institution.edu"
+citevault add 10.12688/f1000research.29032.2 --area workflow --label Tool
+citevault verify --all
+citevault oa --all
+citevault lint --strict
+citevault compare --format md
+```
+
+### Run Tests
+```bash
+# CLI & Python library tests
+.venv/bin/pytest -v
+
+# Web app backend & frontend tests
+cd backend && .venv/bin/pytest -v
+cd ../frontend && npm run test -- --run && npx tsc --noEmit
 ```

@@ -1,0 +1,27 @@
+[project]
+name = "citevault-backend"
+version = "0.1.0"
+description = "Local-first reference management backend (FastAPI + SQLite FTS5)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "httpx>=0.28.0",
+    "python-multipart>=0.0.18",
+    "bibtexparser>=1.4.2,<2.0.0",
+    "rispy>=0.9.0",
+    "pypdf>=5.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "respx>=0.22.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"

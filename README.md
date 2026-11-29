@@ -56,6 +56,21 @@ citevault lint --strict
 citevault compare --format md
 ```
 
+### Plain-Text YAML, Provenance & Comparison Tables
+Each paper is stored as a human-editable YAML file (`records/<cite_key>.yaml`) tracking field provenance (`crossref`, `user`, `llm`), abstract-verification flags (`checked_against_abstract`), and typed `custom:` fields:
+
+```yaml
+custom:
+  label: Tool
+  language_or_workflow: Python / Snakemake
+  plant_support: yes
+  containers: [docker, singularity, conda]
+verification:
+  contribution: {source: llm, date: "2026-11-27", checked_against_abstract: false}
+```
+
+Running `citevault compare --format md` (or `csv` / `table`) deterministically builds a comparison table from those YAML records — no LLM calls during export. See **[Section 8 of the User Manual](USER_MANUAL.md#8-cli-workflow-git-tracked-yaml--comparison-tables)** for the full CLI reference and schema details.
+
 ### Run Tests
 ```bash
 # CLI & Python library tests

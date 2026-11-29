@@ -180,15 +180,107 @@ Copy or sync the `./data/` folder to any backup drive or cloud folder. To restor
 
 ---
 
-## 8. Troubleshooting
+## 8. CLI Workflow, Git-Tracked YAML & Comparison Tables
+
+In addition to the local Web App, CiteVault ships with a **git-friendly CLI & Python library** (`citevault`) designed for reproducible literature reviews, Nextflow pipelines, and CI checks.
+
+### Installing & Initializing a Library (Any Folder)
+```bash
+# Install `citevault` globally from this repo (once)
+uv tool install -e .
+
+# Initialize a git-ready library in any folder of choice
+citevault init ~/my-reading-list
+cd ~/my-reading-list
+
+# Set your contact email for Crossref / Unpaywall / OpenAlex polite pools
+# (or put `contact_email = "you@institution.edu"` in ~/.config/citevault/config.toml)
+export CITEVAULT_EMAIL="you@institution.edu"
+```
+
+When run inside a library folder (or with `--lib /path/to/folder` or `CITEVAULT_LIB`), CiteVault manages:
+```text
+my-reading-list/
+├── .gitignore            # tracks records/ & notes/; ignores files/ & .citevault/
+├── citevault.toml        # filename template & PDF validation thresholds
+├── records/              # one plain-text YAML file per paper (git-tracked)
+├── notes/                # Markdown notes linked by cite_key (git-tracked)
+├── files/sha256/         # content-addressed PDFs (sync via Syncthing/rclone)
+└── .citevault/           # disposable SQLite FTS5 index & HTTP cache
+```
+
+### Everyday CLI Commands
+| Command | What it does |
+| :--- | :--- |
+| `citevault add <DOI\|PMID\|arXiv\|FILE>` | Add by DOI, PMID, arXiv ID, `.bib`, `.ris`, or local `.pdf` (supports `--tag`, `--area`, `--label`) |
+| `citevault attach <cite_key> <file.pdf>` | Validate a PDF (page count, word count, title match) and store it by SHA-256 |
+| `citevault verify --all` | Verify DOIs against Crossref, discover version/preprint DOIs, and flag retractions/corrections |
+| `citevault oa --all` | Check Unpaywall, Europe PMC, OpenAlex, Semantic Scholar, Crossref, and PMC (including version DOIs), validate downloads, and record `access.status` |
+| `citevault lint --strict` | CI bibliography lint — exits non-zero on broken DOIs, duplicates, retracted papers, or unverified LLM fields (`--format table\|json\|github`) |
+| `citevault search "query" --area gwas` | Instant FTS5 search + filters (`--tag`, `--area`, `--label`, `--status`, `--access`, `--must-read`, `--unverified`) |
+| `citevault compare --format md` | Generate a comparison table (`table`, `md`, or `csv`) from typed `custom:` fields |
+| `citevault export --format bibtex\|ris\|csl-json` | Export bibliography for LaTeX, Pandoc, Word, or Markdown |
+| `citevault files export --out ./pdfs --dry-run` | Export human-named copies/symlinks (`{year}_{author}_{topic}.pdf`) without renaming SHA-256 blobs |
+| `citevault reindex` | Rebuild `.citevault/index.db` from `records/*.yaml` and `notes/*.md` |
+
+### Provenance & Verification Tracking
+Every record in `records/<cite_key>.yaml` tracks where fields came from (`_provenance`) and whether summaries or LLM-assisted notes have been checked against the abstract (`verification`):
+
+```yaml
+_provenance:
+  title: {source: crossref, date: "2026-11-27"}
+  doi: {source: crossref, date: "2026-11-27"}
+  custom.label: {source: user, date: "2026-11-27"}
+
+verification:
+  contribution:
+    source: llm
+    date: "2026-11-27"
+    checked_against_abstract: false
+```
+
+Use `citevault search --unverified` to list papers that still need human verification, or `citevault lint --strict` to enforce verification in CI.
+
+### How Comparison Tables Are Generated (`citevault compare`)
+Comparison tables are generated **deterministically in Python** (no LLM calls at export time) directly from the typed `custom:` fields in each paper's `records/<cite_key>.yaml`:
+
+```yaml
+custom:
+  areas: [workflow-management]
+  label: Tool                         # Foundational | Method | Benchmark | Review | Tool | Pipeline
+  language_or_workflow: Python / Snakemake
+  plant_support: yes
+  data_type: [multi-omics]
+  containers: [docker, singularity, conda]
+  models: []
+  reading_status: read                # unread | skimmed | reading | read
+  contribution: "Defines reproducible DAG-based bioinformatics workflows."
+```
+
+Running `citevault compare --format md` (or `--format csv` / `--format table`, optionally filtered by `--area` or `--label`) reads those YAML records and outputs a Markdown, CSV, or terminal table:
+
+```bash
+citevault compare --area workflow-management --format md --out comparison.md
+```
+
+| Cite Key | Year | Label | Language / Workflow | Plant Support | Input / Data Types | Containers | Models | Access | Abstract Checked |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `molder2021sustainable` | 2021 | Tool | Python / Snakemake | yes | multi-omics | docker, singularity, conda | | retrieved-pdf | NO |
+
+---
+
+## 9. Troubleshooting
 
 - **`address already in use` on startup**: Run with a different port, e.g., `PORT=9000 make serve`.
 - **DOI / PMID / arXiv lookup fails**: Verify your internet connection; external APIs (Crossref, OpenAlex, PubMed, arXiv) are only contacted during identifier lookup or PDF DOI enrichment. Everything else works 100% offline.
-- **Running the test suite**:
+- **Running the test suites**:
   ```bash
-  # Backend tests
+  # CLI & Python library tests
+  .venv/bin/pytest -v
+
+  # Web app backend tests
   cd backend && .venv/bin/pytest -v
 
-  # Frontend tests & typecheck
+  # Web app frontend tests & typecheck
   cd frontend && npm run test -- --run && npx tsc --noEmit
   ```

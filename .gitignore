@@ -1,5 +1,7 @@
 # Local user data
 data/
+library/
+.citevault/
 
 # Python
 __pycache__/

@@ -14,21 +14,21 @@ interface ExportModalProps {
   open: boolean
   onClose: () => void
   visibleItems: ReferenceItem[]
-  checkedIds: Set<string>
+  checkedKeys: Set<string>
   onToast: (msg: string) => void
 }
 
-type ExportFormat = 'bibtex' | 'ris' | 'csl-json' | 'formatted'
+type ExportFormat = 'bibtex' | 'ris' | 'csl-json' | 'compare-md' | 'compare-csv' | 'formatted'
 
 export function ExportModal({
   open,
   onClose,
   visibleItems,
-  checkedIds,
+  checkedKeys,
   onToast,
 }: ExportModalProps) {
   const [scope, setScope] = useState<'selected' | 'visible' | 'all'>(
-    checkedIds.size > 0 ? 'selected' : 'visible',
+    checkedKeys.size > 0 ? 'selected' : 'visible',
   )
   const [format, setFormat] = useState<ExportFormat>('bibtex')
   const [style, setStyle] = useState<CitationStyleId>('apa')
@@ -38,16 +38,16 @@ export function ExportModal({
 
   useEffect(() => {
     if (open) {
-      setScope(checkedIds.size > 0 ? 'selected' : 'visible')
+      setScope(checkedKeys.size > 0 ? 'selected' : 'visible')
     }
-  }, [open, checkedIds.size])
+  }, [open, checkedKeys.size])
 
   const targetItems = useMemo(() => {
     if (scope === 'selected') {
-      return visibleItems.filter((i) => checkedIds.has(i.id))
+      return visibleItems.filter((i) => checkedKeys.has(i.cite_key))
     }
     return visibleItems
-  }, [scope, visibleItems, checkedIds])
+  }, [scope, visibleItems, checkedKeys])
 
   useEffect(() => {
     if (!open) return
@@ -73,9 +73,9 @@ export function ExportModal({
     }
 
     setLoading(true)
-    const ids = scope === 'all' ? undefined : targetItems.map((i) => i.id)
+    const cite_keys = scope === 'all' ? undefined : targetItems.map((i) => i.cite_key)
     api
-      .exportText({ ids, format })
+      .exportText({ cite_keys, format })
       .then((text) => {
         if (!cancelled) setOutput(text)
       })
@@ -100,6 +100,8 @@ export function ExportModal({
       bibtex: 'bib',
       ris: 'ris',
       'csl-json': 'json',
+      'compare-md': 'md',
+      'compare-csv': 'csv',
       formatted: 'txt',
     }
     const blob = new Blob([output], { type: 'text/plain;charset=utf-8' })
@@ -115,7 +117,7 @@ export function ExportModal({
   return (
     <ModalDialog
       open={open}
-      title="Export Citations"
+      title="Export Citations & Tables"
       onClose={onClose}
       footer={
         <>
@@ -143,8 +145,8 @@ export function ExportModal({
             value={scope}
             onChange={(e) => setScope(e.target.value as 'selected' | 'visible' | 'all')}
           >
-            {checkedIds.size > 0 && (
-              <option value="selected">Selected ({checkedIds.size})</option>
+            {checkedKeys.size > 0 && (
+              <option value="selected">Selected ({checkedKeys.size})</option>
             )}
             <option value="visible">Current View ({visibleItems.length})</option>
             <option value="all">Entire Library</option>
@@ -157,6 +159,8 @@ export function ExportModal({
             <option value="bibtex">BibTeX (.bib)</option>
             <option value="ris">RIS (.ris)</option>
             <option value="csl-json">CSL-JSON (.json)</option>
+            <option value="compare-md">Comparison Table (Markdown)</option>
+            <option value="compare-csv">Comparison Table (CSV)</option>
             <option value="formatted">Formatted Bibliography</option>
           </select>
         </div>

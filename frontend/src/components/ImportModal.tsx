@@ -5,18 +5,16 @@ import { api } from '../api/client'
 import { formatAuthorsShort } from '../lib/citations'
 import {
   ITEM_TYPE_LABELS,
-  type Collection,
+  type Author,
   type ImportPreviewItem,
   type ItemType,
-  type ReferenceCreate,
 } from '../types/reference'
 import { ModalDialog } from './ModalDialog'
 
 interface ImportModalProps {
   open: boolean
   onClose: () => void
-  collections: Collection[]
-  defaultCollectionId?: string | null
+  defaultArea?: string
   onImported: (count: number, skipped: number) => void
 }
 
@@ -25,24 +23,24 @@ type ImportTab = 'identifier' | 'pdf' | 'file' | 'manual'
 export function ImportModal({
   open,
   onClose,
-  collections,
-  defaultCollectionId,
+  defaultArea,
   onImported,
 }: ImportModalProps) {
   const [tab, setTab] = useState<ImportTab>('identifier')
   const [idInput, setIdInput] = useState('')
   const [rawText, setRawText] = useState('')
   const [previews, setPreviews] = useState<ImportPreviewItem[]>([])
-  const [targetCollectionId, setTargetCollectionId] = useState<string>(defaultCollectionId ?? '')
+  const [areaInput, setAreaInput] = useState(defaultArea ?? '')
   const [tagInput, setTagInput] = useState('')
   const [skipDuplicates, setSkipDuplicates] = useState(true)
+  const [skipPdfValidation, setSkipPdfValidation] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pdfInputRef = useRef<HTMLInputElement>(null)
   const [pdfFiles, setPdfFiles] = useState<File[]>([])
 
-  // Manual entry fields
+  // Manual entry
   const [mTitle, setMTitle] = useState('')
   const [mAuthors, setMAuthors] = useState('')
   const [mYear, setMYear] = useState('')
@@ -56,34 +54,6 @@ export function ImportModal({
     setPdfFiles([])
     setError(null)
     onClose()
-  }
-
-  const handleImportPdfs = async () => {
-    if (pdfFiles.length === 0) return
-    setLoading(true)
-    setError(null)
-    let importedCount = 0
-    const errors: string[] = []
-    try {
-      for (const file of pdfFiles) {
-        try {
-          await api.importPdf(file, targetCollectionId || null, tagInput.trim())
-          importedCount += 1
-        } catch (e) {
-          errors.push(`${file.name}: ${e instanceof Error ? e.message : 'failed'}`)
-        }
-      }
-      if (importedCount > 0) {
-        onImported(importedCount, 0)
-      }
-      if (errors.length > 0) {
-        setError(errors.join('; '))
-      } else {
-        resetAndClose()
-      }
-    } finally {
-      setLoading(false)
-    }
   }
 
   const handleResolveIds = async () => {
@@ -132,23 +102,27 @@ export function ImportModal({
     }
   }
 
-  const validRefs: ReferenceCreate[] = previews
-    .filter((p) => p.reference && !p.error)
-    .map((p) => p.reference as ReferenceCreate)
+  const validRecords = previews
+    .filter((p) => p.record && !p.error)
+    .map((p) => p.record as Record<string, unknown>)
 
   const handleCommitPreviews = async () => {
-    if (validRefs.length === 0) return
+    if (validRecords.length === 0) return
     setLoading(true)
     setError(null)
     try {
-      const tagNames = tagInput
+      const tags = tagInput
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean)
+      const areas = areaInput
+        .split(',')
+        .map((a) => a.trim())
+        .filter(Boolean)
       const res = await api.commitImport({
-        references: validRefs,
-        collection_id: targetCollectionId || null,
-        tag_names: tagNames,
+        records: validRecords,
+        tags,
+        areas,
         skip_duplicates: skipDuplicates,
       })
       onImported(res.imported.length, res.skipped_count)
@@ -157,6 +131,29 @@ export function ImportModal({
       resetAndClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Import failed')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleImportPdfs = async () => {
+    if (pdfFiles.length === 0) return
+    setLoading(true)
+    setError(null)
+    let importedCount = 0
+    const errors: string[] = []
+    try {
+      for (const file of pdfFiles) {
+        try {
+          await api.importPdf(file, areaInput.trim(), tagInput.trim(), skipPdfValidation)
+          importedCount += 1
+        } catch (e) {
+          errors.push(`${file.name}: ${e instanceof Error ? e.message : 'failed'}`)
+        }
+      }
+      if (importedCount > 0) onImported(importedCount, 0)
+      if (errors.length > 0) setError(errors.join('; '))
+      else resetAndClose()
     } finally {
       setLoading(false)
     }
@@ -183,10 +180,15 @@ export function ImportModal({
           }
           return { family: '', given: '', literal: part }
         })
-      const tagNames = tagInput
+      const tags = tagInput
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean)
+      const areas = areaInput
+        .split(',')
+        .map((a) => a.trim())
+        .filter(Boolean)
+
       await api.createReference({
         title: mTitle.trim(),
         authors,
@@ -195,8 +197,8 @@ export function ImportModal({
         journal: mJournal.trim() || null,
         doi: mDoi.trim() || null,
         url: mUrl.trim() || null,
-        collection_ids: targetCollectionId ? [targetCollectionId] : [],
-        tag_names: tagNames,
+        tags,
+        custom: { areas },
       })
       onImported(1, 0)
       setMTitle('')
@@ -242,11 +244,11 @@ export function ImportModal({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={loading || validRefs.length === 0}
+              disabled={loading || validRecords.length === 0}
               onClick={() => void handleCommitPreviews()}
             >
               {loading && <Loader2 size={14} />}
-              Import {validRefs.length > 0 ? `(${validRefs.length})` : ''}
+              Import {validRecords.length > 0 ? `(${validRecords.length})` : ''}
             </button>
           </>
         ) : undefined
@@ -320,7 +322,7 @@ export function ImportModal({
             <label>Paste one or more DOIs, PMIDs, or arXiv IDs (one per line)</label>
             <textarea
               rows={4}
-              placeholder={'10.1038/nature14539\narXiv:1706.03762\nPMID:26017442'}
+              placeholder={'10.12688/f1000research.29032.2\narXiv:1706.03762\nPMID:34035898'}
               value={idInput}
               onChange={(e) => setIdInput(e.target.value)}
               autoFocus
@@ -367,37 +369,32 @@ export function ImportModal({
             <FileText size={22} style={{ color: 'var(--accent)', marginBottom: 4 }} />
             <div style={{ fontWeight: 500 }}>Drop PDF file(s) here, or click to browse</div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-              Automatically scans for DOI / arXiv ID to fetch full metadata, attaches the PDF locally, and indexes its full text.
+              Extracts DOI/arXiv ID, validates PDF quality, stores by SHA-256, and writes a YAML record.
             </div>
           </div>
 
-          <div className="field-grid" style={{ marginBottom: 12 }}>
+          <div className="field-grid" style={{ marginBottom: 8 }}>
             <div className="field" style={{ marginBottom: 0 }}>
-              <label>Add to Collection (optional)</label>
-              <select
-                value={targetCollectionId}
-                onChange={(e) => setTargetCollectionId(e.target.value)}
-              >
-                <option value="">None (Library root)</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <label>Areas (comma-separated)</label>
+              <input placeholder="e.g. gwas, workflows" value={areaInput} onChange={(e) => setAreaInput(e.target.value)} />
             </div>
             <div className="field" style={{ marginBottom: 0 }}>
-              <label>Apply Tags (comma-separated)</label>
-              <input
-                placeholder="e.g. review, genomics"
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-              />
+              <label>Tags (comma-separated)</label>
+              <input placeholder="e.g. review, nextflow" value={tagInput} onChange={(e) => setTagInput(e.target.value)} />
             </div>
           </div>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, marginBottom: 10 }}>
+            <input
+              type="checkbox"
+              checked={skipPdfValidation}
+              onChange={(e) => setSkipPdfValidation(e.target.checked)}
+            />
+            Skip PDF validation gate (allow short / scanned PDFs)
+          </label>
 
           {pdfFiles.length > 0 && (
-            <div style={{ maxHeight: 200, overflowY: 'auto' }}>
+            <div style={{ maxHeight: 180, overflowY: 'auto' }}>
               {pdfFiles.map((f, idx) => (
                 <div
                   key={`${f.name}-${idx}`}
@@ -467,30 +464,16 @@ export function ImportModal({
         </div>
       )}
 
-      {tab !== 'manual' && previews.length > 0 && (
+      {tab !== 'manual' && tab !== 'pdf' && previews.length > 0 && (
         <div>
           <div className="field-grid" style={{ marginBottom: 10 }}>
             <div className="field" style={{ marginBottom: 0 }}>
-              <label>Add to Collection (optional)</label>
-              <select
-                value={targetCollectionId}
-                onChange={(e) => setTargetCollectionId(e.target.value)}
-              >
-                <option value="">None (Library root)</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <label>Apply Areas (comma-separated)</label>
+              <input placeholder="e.g. gwas, workflows" value={areaInput} onChange={(e) => setAreaInput(e.target.value)} />
             </div>
             <div className="field" style={{ marginBottom: 0 }}>
               <label>Apply Tags (comma-separated)</label>
-              <input
-                placeholder="e.g. review, genomics"
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-              />
+              <input placeholder="e.g. review, genomics" value={tagInput} onChange={(e) => setTagInput(e.target.value)} />
             </div>
           </div>
 
@@ -503,32 +486,35 @@ export function ImportModal({
             Skip items already in library (matching DOI, PMID, or arXiv ID)
           </label>
 
-          <div style={{ maxHeight: 240, overflowY: 'auto' }}>
-            {previews.map((p, idx) => (
-              <div key={`${p.source}-${idx}`} className="preview-card">
-                {p.error ? (
-                  <div style={{ color: 'var(--danger)', fontSize: 12 }}>
-                    <strong>{p.source}:</strong> {p.error}
-                  </div>
-                ) : p.reference ? (
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                      <strong style={{ fontSize: 13 }}>{p.reference.title}</strong>
-                      {p.duplicate_of && (
-                        <span className="badge badge-dup">
-                          <AlertTriangle size={11} /> Duplicate
-                        </span>
-                      )}
+          <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+            {previews.map((p, idx) => {
+              const rec = p.record as { title?: string; authors?: Author[]; year?: number; journal?: string } | undefined
+              return (
+                <div key={`${p.source}-${idx}`} className="preview-card">
+                  {p.error ? (
+                    <div style={{ color: 'var(--danger)', fontSize: 12 }}>
+                      <strong>{p.source}:</strong> {p.error}
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                      {formatAuthorsShort(p.reference.authors)}
-                      {p.reference.year ? ` · ${p.reference.year}` : ''}
-                      {p.reference.journal ? ` · ${p.reference.journal}` : ''}
+                  ) : rec ? (
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <strong style={{ fontSize: 13 }}>{rec.title}</strong>
+                        {p.duplicate_of && (
+                          <span className="badge badge-dup">
+                            <AlertTriangle size={11} /> Duplicate ({p.duplicate_of})
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {formatAuthorsShort(rec.authors ?? [])}
+                        {rec.year ? ` · ${rec.year}` : ''}
+                        {rec.journal ? ` · ${rec.journal}` : ''}
+                      </div>
                     </div>
-                  </div>
-                ) : null}
-              </div>
-            ))}
+                  ) : null}
+                </div>
+              )
+            })}
           </div>
         </div>
       )}
@@ -542,7 +528,7 @@ export function ImportModal({
           <div className="field">
             <label>Authors (semicolon-separated: Last, First)</label>
             <input
-              placeholder="Vaswani, Ashish; Shazeer, Noam"
+              placeholder="Mölder, Felix; Köster, Johannes"
               value={mAuthors}
               onChange={(e) => setMAuthors(e.target.value)}
             />
@@ -579,18 +565,8 @@ export function ImportModal({
           </div>
           <div className="field-grid">
             <div className="field">
-              <label>Collection</label>
-              <select
-                value={targetCollectionId}
-                onChange={(e) => setTargetCollectionId(e.target.value)}
-              >
-                <option value="">None</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <label>Areas (comma-separated)</label>
+              <input value={areaInput} onChange={(e) => setAreaInput(e.target.value)} />
             </div>
             <div className="field">
               <label>Tags (comma-separated)</label>
@@ -602,7 +578,7 @@ export function ImportModal({
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={loading || !mTitle.trim()}>
-              Save Reference
+              Save YAML Record
             </button>
           </div>
         </form>

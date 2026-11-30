@@ -752,3 +752,45 @@ dialog.cv-dialog::backdrop {
 :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-icon-moon {
   display: none;
 }
+
+/* Comparison Table View */
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.compare-table th,
+.compare-table td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.compare-table th {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+  position: sticky;
+  top: 0;
+}
+
+.compare-table tbody tr {
+  cursor: pointer;
+}
+
+.compare-table tbody tr:hover {
+  background: var(--surface-hover);
+}
+
+.compare-table tbody tr.selected {
+  background: var(--surface-selected);
+}

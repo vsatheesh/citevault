@@ -483,3 +483,22 @@ def reindex(
     _cfg, store, _blobs, index = _ctx(lib)
     count = index.rebuild(store)
     console.print(f"[green]Rebuilt index for {count} record(s)[/green] at {index.cfg.index_db_path}")
+
+
+@app.command()
+def ui(
+    lib: Optional[Path] = typer.Option(None, "--lib", help="Path to CiteVault library"),
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8420, "--port", "-p"),
+) -> None:
+    """Launch the local CiteVault Web UI backed by this YAML + SHA-256 library."""
+    import os
+    import uvicorn
+
+    cfg = load_config(lib)
+    if not (cfg.library_path / "records").is_dir():
+        init_library(cfg.library_path)
+    os.environ["CITEVAULT_LIB"] = str(cfg.library_path)
+    console.print(f"[green]Serving CiteVault Web UI[/green] at http://{host}:{port}")
+    console.print(f"  Library: {cfg.library_path}")
+    uvicorn.run("citevault.web.app:app", host=host, port=port)

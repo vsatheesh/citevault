@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   ExternalLink,
   FileText,
   FileUp,
+  Globe,
   Info,
+  Loader2,
   Paperclip,
   Quote,
+  ShieldCheck,
   Star,
   Trash2,
   X,
@@ -22,20 +27,20 @@ import {
   type CitationStyleId,
 } from '../lib/citations'
 import {
+  ACCESS_STATUS_LABELS,
   ITEM_TYPE_LABELS,
+  PAPER_LABELS,
   type Author,
-  type Collection,
   type ItemType,
-  type ReadStatus,
+  type PaperLabel,
+  type ReadingStatus,
   type ReferenceItem,
-  type ReferenceUpdate,
 } from '../types/reference'
 
 interface InspectorPaneProps {
   reference: ReferenceItem
-  collections: Collection[]
-  onUpdate: (id: string, data: ReferenceUpdate) => Promise<void>
-  onDelete: (id: string) => Promise<void>
+  onUpdate: (citeKey: string, data: Record<string, unknown>) => Promise<void>
+  onDelete: (citeKey: string) => Promise<void>
   onRefresh: () => Promise<void>
   onClose: () => void
   onToast: (msg: string) => void
@@ -67,9 +72,15 @@ function textToAuthors(raw: string): Author[] {
     })
 }
 
+function csvToList(s: string): string[] {
+  return s
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+}
+
 export function InspectorPane({
   reference,
-  collections,
   onUpdate,
   onDelete,
   onRefresh,
@@ -81,12 +92,13 @@ export function InspectorPane({
   const [bibtex, setBibtex] = useState<string>('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [uploadingPdf, setUploadingPdf] = useState(false)
-  const [viewingAttId, setViewingAttId] = useState<string | null>(null)
+  const [verifying, setVerifying] = useState(false)
+  const [resolvingOa, setResolvingOa] = useState(false)
+  const [viewingSha, setViewingSha] = useState<string | null>(null)
   const pdfInputRef = useRef<HTMLInputElement>(null)
 
-  // Editable form state synced with selected reference
+  // Metadata fields
   const [title, setTitle] = useState(reference.title)
-  const [citeKey, setCiteKey] = useState(reference.cite_key)
   const [itemType, setItemType] = useState<ItemType>(reference.item_type)
   const [authorsStr, setAuthorsStr] = useState(authorsToText(reference.authors))
   const [year, setYear] = useState(reference.year ? String(reference.year) : '')
@@ -94,19 +106,28 @@ export function InspectorPane({
   const [volume, setVolume] = useState(reference.volume ?? '')
   const [issue, setIssue] = useState(reference.issue ?? '')
   const [pages, setPages] = useState(reference.pages ?? '')
-  const [publisher, setPublisher] = useState(reference.publisher ?? '')
   const [doi, setDoi] = useState(reference.doi ?? '')
   const [pmid, setPmid] = useState(reference.pmid ?? '')
   const [arxivId, setArxivId] = useState(reference.arxiv_id ?? '')
-  const [url, setUrl] = useState(reference.url ?? '')
   const [abstract, setAbstract] = useState(reference.abstract ?? '')
+  const [tagsStr, setTagsStr] = useState(reference.tags.join(', '))
+
+  // Typed custom fields
+  const [label, setLabel] = useState<string>(reference.custom.label ?? '')
+  const [areasStr, setAreasStr] = useState(reference.custom.areas.join(', '))
+  const [langWorkflow, setLangWorkflow] = useState(reference.custom.language_or_workflow ?? '')
+  const [plantSupport, setPlantSupport] = useState(reference.custom.plant_support ?? '')
+  const [dataTypeStr, setDataTypeStr] = useState(reference.custom.data_type.join(', '))
+  const [containersStr, setContainersStr] = useState(reference.custom.containers.join(', '))
+  const [modelsStr, setModelsStr] = useState(reference.custom.models.join(', '))
+  const [contribution, setContribution] = useState(reference.custom.contribution ?? '')
+
+  // Markdown notes
   const [notes, setNotes] = useState(reference.notes ?? '')
-  const [newTag, setNewTag] = useState('')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     setTitle(reference.title)
-    setCiteKey(reference.cite_key)
     setItemType(reference.item_type)
     setAuthorsStr(authorsToText(reference.authors))
     setYear(reference.year ? String(reference.year) : '')
@@ -114,21 +135,28 @@ export function InspectorPane({
     setVolume(reference.volume ?? '')
     setIssue(reference.issue ?? '')
     setPages(reference.pages ?? '')
-    setPublisher(reference.publisher ?? '')
     setDoi(reference.doi ?? '')
     setPmid(reference.pmid ?? '')
     setArxivId(reference.arxiv_id ?? '')
-    setUrl(reference.url ?? '')
     setAbstract(reference.abstract ?? '')
+    setTagsStr(reference.tags.join(', '))
+    setLabel(reference.custom.label ?? '')
+    setAreasStr(reference.custom.areas.join(', '))
+    setLangWorkflow(reference.custom.language_or_workflow ?? '')
+    setPlantSupport(reference.custom.plant_support ?? '')
+    setDataTypeStr(reference.custom.data_type.join(', '))
+    setContainersStr(reference.custom.containers.join(', '))
+    setModelsStr(reference.custom.models.join(', '))
+    setContribution(reference.custom.contribution ?? '')
     setNotes(reference.notes ?? '')
-    setViewingAttId(reference.attachments[0]?.id ?? null)
+    setViewingSha(reference.files[0]?.sha256 ?? null)
   }, [reference])
 
   useEffect(() => {
     if (tab !== 'cite') return
     let cancelled = false
     api
-      .exportText({ ids: [reference.id], format: 'bibtex' })
+      .exportText({ cite_keys: [reference.cite_key], format: 'bibtex' })
       .then((txt) => {
         if (!cancelled) setBibtex(txt.trim())
       })
@@ -138,7 +166,7 @@ export function InspectorPane({
     return () => {
       cancelled = true
     }
-  }, [tab, reference.id, reference.updated_at])
+  }, [tab, reference.cite_key, reference.title, reference.year])
 
   const formattedBib = useMemo(
     () => formatBibliography([reference], style, 'text'),
@@ -149,13 +177,16 @@ export function InspectorPane({
     [reference, style],
   )
 
+  const unverifiedFields = Object.entries(reference.verification || {}).filter(
+    ([, v]) => !v.checked_against_abstract,
+  )
+
   const handleSaveInfo = async (e: React.FormEvent) => {
     e.preventDefault()
     setSaving(true)
     try {
-      await onUpdate(reference.id, {
+      await onUpdate(reference.cite_key, {
         title: title.trim() || reference.title,
-        cite_key: citeKey.trim() || reference.cite_key,
         item_type: itemType,
         authors: textToAuthors(authorsStr),
         year: year.trim() ? Number(year) : null,
@@ -163,23 +194,99 @@ export function InspectorPane({
         volume: volume.trim() || null,
         issue: issue.trim() || null,
         pages: pages.trim() || null,
-        publisher: publisher.trim() || null,
         doi: doi.trim() || null,
         pmid: pmid.trim() || null,
         arxiv_id: arxivId.trim() || null,
-        url: url.trim() || null,
         abstract: abstract.trim() || null,
+        tags: csvToList(tagsStr),
+        custom: {
+          ...reference.custom,
+          label: (label || null) as PaperLabel | null,
+          areas: csvToList(areasStr),
+          language_or_workflow: langWorkflow.trim() || null,
+          plant_support: plantSupport.trim() || null,
+          data_type: csvToList(dataTypeStr),
+          containers: csvToList(containersStr),
+          models: csvToList(modelsStr),
+          contribution: contribution.trim() || null,
+        },
       })
-      onToast('Reference saved')
+      onToast(`Saved records/${reference.cite_key}.yaml`)
     } finally {
       setSaving(false)
     }
   }
 
+  const handleMarkVerified = async () => {
+    const updatedVer = { ...reference.verification }
+    for (const key of Object.keys(updatedVer)) {
+      updatedVer[key] = { ...updatedVer[key], checked_against_abstract: true }
+    }
+    await onUpdate(reference.cite_key, { verification: updatedVer })
+    onToast('Marked fields as checked against abstract')
+  }
+
+  const handleVerifyDoi = async () => {
+    setVerifying(true)
+    try {
+      const res = await api.verifyReference(reference.cite_key)
+      await onRefresh()
+      onToast(res.notes[0] || 'Verification complete')
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Verification failed')
+    } finally {
+      setVerifying(false)
+    }
+  }
+
+  const handleFindOa = async () => {
+    setResolvingOa(true)
+    try {
+      const res = await api.resolveOa(reference.cite_key)
+      await onRefresh()
+      onToast(`OA status: ${res.status}${res.source ? ` (${res.source})` : ''}`)
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'OA lookup failed')
+    } finally {
+      setResolvingOa(false)
+    }
+  }
+
   const handleSaveNotes = async () => {
     if (notes === reference.notes) return
-    await onUpdate(reference.id, { notes })
-    onToast('Notes saved')
+    await onUpdate(reference.cite_key, { notes })
+    onToast(`Saved notes/${reference.cite_key}.md`)
+  }
+
+  const handleUploadPdf = async (file: File | undefined) => {
+    if (!file) return
+    setUploadingPdf(true)
+    try {
+      const entry = await api.uploadAttachment(reference.cite_key, file, false)
+      await onRefresh()
+      setViewingSha(entry.sha256)
+      onToast(`Stored sha256=${entry.sha256.slice(0, 10)}…`)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'PDF upload failed'
+      if (msg.includes('validation failed') && confirm(`${msg}\n\nAttach anyway (skip validation)?`)) {
+        const entry = await api.uploadAttachment(reference.cite_key, file, true)
+        await onRefresh()
+        setViewingSha(entry.sha256)
+        onToast(`Attached (validation skipped)`)
+      } else {
+        onToast(msg)
+      }
+    } finally {
+      setUploadingPdf(false)
+    }
+  }
+
+  const handleUnlinkPdf = async (sha256: string, name: string) => {
+    if (!confirm(`Unlink "${name}" from ${reference.cite_key}?`)) return
+    await api.unlinkAttachment(reference.cite_key, sha256)
+    if (viewingSha === sha256) setViewingSha(null)
+    await onRefresh()
+    onToast('PDF unlinked')
   }
 
   const copyText = async (key: string, text: string) => {
@@ -189,52 +296,7 @@ export function InspectorPane({
     setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800)
   }
 
-  const toggleCollection = (cid: string) => {
-    const has = reference.collection_ids.includes(cid)
-    const next = has
-      ? reference.collection_ids.filter((id) => id !== cid)
-      : [...reference.collection_ids, cid]
-    void onUpdate(reference.id, { collection_ids: next })
-  }
-
-  const addTag = (e: React.FormEvent) => {
-    e.preventDefault()
-    const cleaned = newTag.trim()
-    if (!cleaned) return
-    const existingNames = reference.tags.map((t) => t.name)
-    if (!existingNames.some((n) => n.toLowerCase() === cleaned.toLowerCase())) {
-      void onUpdate(reference.id, { tag_names: [...existingNames, cleaned] })
-    }
-    setNewTag('')
-  }
-
-  const removeTag = (tagId: string) => {
-    const remainingIds = reference.tags.filter((t) => t.id !== tagId).map((t) => t.id)
-    void onUpdate(reference.id, { tag_ids: remainingIds })
-  }
-
-  const handleUploadPdf = async (file: File | undefined) => {
-    if (!file) return
-    setUploadingPdf(true)
-    try {
-      const att = await api.uploadAttachment(reference.id, file)
-      await onRefresh()
-      setViewingAttId(att.id)
-      onToast(`Attached ${att.filename}`)
-    } catch (e) {
-      onToast(e instanceof Error ? e.message : 'PDF upload failed')
-    } finally {
-      setUploadingPdf(false)
-    }
-  }
-
-  const handleDeletePdf = async (attId: string, filename: string) => {
-    if (!confirm(`Remove attached PDF "${filename}"?`)) return
-    await api.deleteAttachment(attId)
-    if (viewingAttId === attId) setViewingAttId(null)
-    await onRefresh()
-    onToast('Attachment removed')
-  }
+  const viewingFile = reference.files.find((f) => f.sha256 === viewingSha) ?? null
 
   return (
     <aside className="inspector" aria-label="Reference inspector">
@@ -256,7 +318,7 @@ export function InspectorPane({
             className={`tab-btn ${tab === 'pdf' ? 'active' : ''}`}
             onClick={() => setTab('pdf')}
           >
-            <Paperclip size={13} /> PDF{reference.attachments.length > 0 ? ` (${reference.attachments.length})` : ''}
+            <Paperclip size={13} /> PDF{reference.files.length > 0 ? ` (${reference.files.length})` : ''}
           </button>
           <button
             type="button"
@@ -282,24 +344,26 @@ export function InspectorPane({
           <button
             type="button"
             className="icon-btn"
-            title="Toggle favorite"
-            aria-label="Toggle favorite"
-            onClick={() => void onUpdate(reference.id, { is_favorite: !reference.is_favorite })}
+            title="Toggle must-read"
+            onClick={() =>
+              void onUpdate(reference.cite_key, {
+                custom: { ...reference.custom, must_read: !reference.custom.must_read },
+              })
+            }
           >
             <Star
               size={15}
-              fill={reference.is_favorite ? '#f59e0b' : 'none'}
-              color={reference.is_favorite ? '#f59e0b' : 'currentColor'}
+              fill={reference.custom.must_read ? '#f59e0b' : 'none'}
+              color={reference.custom.must_read ? '#f59e0b' : 'currentColor'}
             />
           </button>
           <button
             type="button"
             className="icon-btn"
-            title="Delete reference"
-            aria-label="Delete reference"
+            title="Delete record"
             onClick={() => {
-              if (confirm(`Delete "${reference.title}"?`)) {
-                void onDelete(reference.id)
+              if (confirm(`Delete records/${reference.cite_key}.yaml?`)) {
+                void onDelete(reference.cite_key)
               }
             }}
           >
@@ -317,16 +381,41 @@ export function InspectorPane({
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
               <select
                 className="select-sm"
-                value={reference.read_status}
+                value={reference.custom.reading_status}
                 onChange={(e) =>
-                  void onUpdate(reference.id, { read_status: e.target.value as ReadStatus })
+                  void onUpdate(reference.cite_key, {
+                    custom: {
+                      ...reference.custom,
+                      reading_status: e.target.value as ReadingStatus,
+                    },
+                  })
                 }
-                aria-label="Read status"
+                aria-label="Reading status"
               >
                 <option value="unread">Unread</option>
+                <option value="skimmed">Skimmed</option>
                 <option value="reading">Reading</option>
                 <option value="read">Read</option>
               </select>
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={verifying || !reference.doi}
+                onClick={() => void handleVerifyDoi()}
+              >
+                {verifying ? <Loader2 size={12} /> : <ShieldCheck size={12} />} Verify DOI
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={resolvingOa}
+                onClick={() => void handleFindOa()}
+              >
+                {resolvingOa ? <Loader2 size={12} /> : <Globe size={12} />} Find OA PDF
+              </button>
+
               {reference.doi && (
                 <a
                   className="btn btn-sm"
@@ -337,27 +426,36 @@ export function InspectorPane({
                   DOI <ExternalLink size={11} />
                 </a>
               )}
-              {reference.arxiv_id && (
-                <a
-                  className="btn btn-sm"
-                  href={`https://arxiv.org/abs/${reference.arxiv_id}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  arXiv <ExternalLink size={11} />
-                </a>
-              )}
-              {reference.pmid && (
-                <a
-                  className="btn btn-sm"
-                  href={`https://pubmed.ncbi.nlm.nih.gov/${reference.pmid}/`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  PubMed <ExternalLink size={11} />
-                </a>
-              )}
             </div>
+
+            {unverifiedFields.length > 0 && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--warning-soft)',
+                  color: 'var(--warning)',
+                  fontSize: 12,
+                  marginBottom: 12,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <AlertTriangle size={14} />
+                  Unverified ({unverifiedFields.map(([k]) => k).join(', ')})
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void handleMarkVerified()}
+                >
+                  <CheckCircle2 size={12} /> Mark Verified
+                </button>
+              </div>
+            )}
 
             <div className="field">
               <label>Title</label>
@@ -382,12 +480,7 @@ export function InspectorPane({
               </div>
               <div className="field">
                 <label>Year</label>
-                <input
-                  type="number"
-                  value={year}
-                  onChange={(e) => setYear(e.target.value)}
-                  placeholder="2024"
-                />
+                <input type="number" value={year} onChange={(e) => setYear(e.target.value)} />
               </div>
             </div>
 
@@ -398,23 +491,15 @@ export function InspectorPane({
 
             <div className="field-grid">
               <div className="field">
-                <label>Volume</label>
-                <input value={volume} onChange={(e) => setVolume(e.target.value)} />
+                <label>Volume / Issue</label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input placeholder="Vol" value={volume} onChange={(e) => setVolume(e.target.value)} />
+                  <input placeholder="Issue" value={issue} onChange={(e) => setIssue(e.target.value)} />
+                </div>
               </div>
-              <div className="field">
-                <label>Issue</label>
-                <input value={issue} onChange={(e) => setIssue(e.target.value)} />
-              </div>
-            </div>
-
-            <div className="field-grid">
               <div className="field">
                 <label>Pages</label>
                 <input value={pages} onChange={(e) => setPages(e.target.value)} />
-              </div>
-              <div className="field">
-                <label>Cite Key</label>
-                <input value={citeKey} onChange={(e) => setCiteKey(e.target.value)} />
               </div>
             </div>
 
@@ -424,99 +509,129 @@ export function InspectorPane({
                 <input value={doi} onChange={(e) => setDoi(e.target.value)} />
               </div>
               <div className="field">
-                <label>Publisher</label>
-                <input value={publisher} onChange={(e) => setPublisher(e.target.value)} />
+                <label>PMID / arXiv</label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input placeholder="PMID" value={pmid} onChange={(e) => setPmid(e.target.value)} />
+                  <input placeholder="arXiv" value={arxivId} onChange={(e) => setArxivId(e.target.value)} />
+                </div>
               </div>
+            </div>
+
+            <div className="field">
+              <label>Tags (comma-separated)</label>
+              <input value={tagsStr} onChange={(e) => setTagsStr(e.target.value)} />
+            </div>
+
+            <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '14px 0' }} />
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 }}>
+              Typed Custom Fields (Comparison Table)
             </div>
 
             <div className="field-grid">
               <div className="field">
-                <label>PMID</label>
-                <input value={pmid} onChange={(e) => setPmid(e.target.value)} />
+                <label>Label</label>
+                <select value={label} onChange={(e) => setLabel(e.target.value)}>
+                  <option value="">None</option>
+                  {PAPER_LABELS.map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="field">
-                <label>arXiv ID</label>
-                <input value={arxivId} onChange={(e) => setArxivId(e.target.value)} />
+                <label>Plant Support</label>
+                <input
+                  placeholder="yes / no / partial"
+                  value={plantSupport}
+                  onChange={(e) => setPlantSupport(e.target.value)}
+                />
               </div>
             </div>
 
             <div className="field">
-              <label>URL</label>
-              <input value={url} onChange={(e) => setUrl(e.target.value)} />
+              <label>Areas (comma-separated)</label>
+              <input value={areasStr} onChange={(e) => setAreasStr(e.target.value)} />
+            </div>
+
+            <div className="field">
+              <label>Language / Workflow</label>
+              <input
+                placeholder="e.g. Nextflow, Python / Snakemake, R"
+                value={langWorkflow}
+                onChange={(e) => setLangWorkflow(e.target.value)}
+              />
+            </div>
+
+            <div className="field-grid">
+              <div className="field">
+                <label>Input / Data Types</label>
+                <input value={dataTypeStr} onChange={(e) => setDataTypeStr(e.target.value)} />
+              </div>
+              <div className="field">
+                <label>Containers</label>
+                <input
+                  placeholder="docker, singularity"
+                  value={containersStr}
+                  onChange={(e) => setContainersStr(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Models (comma-separated)</label>
+              <input
+                placeholder="e.g. MLM, FarmCPU, BLINK"
+                value={modelsStr}
+                onChange={(e) => setModelsStr(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label>Contribution Summary</label>
+              <textarea rows={2} value={contribution} onChange={(e) => setContribution(e.target.value)} />
             </div>
 
             <div className="field">
               <label>Abstract</label>
-              <textarea rows={4} value={abstract} onChange={(e) => setAbstract(e.target.value)} />
+              <textarea rows={3} value={abstract} onChange={(e) => setAbstract(e.target.value)} />
             </div>
 
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ width: '100%', marginBottom: 18 }}>
-              {saving ? 'Saving...' : 'Save Metadata'}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={saving}
+              style={{ width: '100%' }}
+            >
+              {saving ? 'Saving YAML...' : `Save records/${reference.cite_key}.yaml`}
             </button>
 
-            <div className="field">
-              <label>Collections</label>
-              {collections.length === 0 ? (
-                <div style={{ fontSize: 12, color: 'var(--text-faint)' }}>No collections created yet.</div>
-              ) : (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {collections.map((c) => {
-                    const active = reference.collection_ids.includes(c.id)
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        className={`tag-chip ${active ? 'active' : ''}`}
-                        onClick={() => toggleCollection(c.id)}
-                      >
-                        {c.name}
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="field" style={{ marginTop: 12 }}>
-              <label>Tags</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
-                {reference.tags.map((t) => (
-                  <span key={t.id} className="tag-chip">
-                    <span className="tag-dot" style={{ background: t.color ?? '#3b82f6' }} />
-                    {t.name}
-                    <button
-                      type="button"
-                      style={{ border: 'none', background: 'none', padding: 0, color: 'var(--text-faint)' }}
-                      aria-label={`Remove tag ${t.name}`}
-                      onClick={() => removeTag(t.id)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
+            {Object.keys(reference._provenance || {}).length > 0 && (
+              <div style={{ marginTop: 12, fontSize: 11, color: 'var(--text-faint)' }}>
+                <strong>Provenance:</strong>{' '}
+                {Object.entries(reference._provenance)
+                  .slice(0, 5)
+                  .map(([k, v]) => `${k}=${v.source}`)
+                  .join(' · ')}
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <input
-                  placeholder="Add tag and press Enter..."
-                  value={newTag}
-                  onChange={(e) => setNewTag(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      addTag(e)
-                    }
-                  }}
-                />
-                <button type="button" className="btn btn-sm" onClick={addTag}>
-                  Add
-                </button>
-              </div>
-            </div>
+            )}
           </form>
         )}
 
         {tab === 'pdf' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, height: '100%' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>
+                Access: <strong>{ACCESS_STATUS_LABELS[reference.access.status]}</strong>
+                {reference.access.source ? ` (${reference.access.source})` : ''}
+              </span>
+              {reference.access.oa_url && (
+                <a href={reference.access.oa_url} target="_blank" rel="noreferrer" className="btn btn-sm">
+                  OA Link <ExternalLink size={11} />
+                </a>
+              )}
+            </div>
+
             <div
               className="dropzone"
               style={{ padding: 14, marginBottom: 0 }}
@@ -539,20 +654,20 @@ export function InspectorPane({
               />
               <FileUp size={18} style={{ color: 'var(--accent)', marginBottom: 2 }} />
               <div style={{ fontSize: 13, fontWeight: 500 }}>
-                {uploadingPdf ? 'Uploading & indexing PDF...' : 'Drop a PDF here or click to attach'}
+                {uploadingPdf ? 'Validating & hashing PDF...' : 'Drop a PDF to validate & store by SHA-256'}
               </div>
             </div>
 
-            {reference.attachments.length === 0 ? (
+            {reference.files.length === 0 ? (
               <div style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', padding: 16 }}>
-                No PDF attached yet. Attached PDFs are stored in <code>./data/pdfs/</code> and indexed for full-text search.
+                No PDF linked yet. Stored in <code>files/sha256/</code> by content hash.
               </div>
             ) : (
               <>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {reference.attachments.map((att) => (
+                  {reference.files.map((f) => (
                     <div
-                      key={att.id}
+                      key={f.sha256}
                       className="preview-card"
                       style={{
                         marginBottom: 0,
@@ -560,7 +675,7 @@ export function InspectorPane({
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 8,
-                        borderColor: viewingAttId === att.id ? 'var(--accent)' : undefined,
+                        borderColor: viewingSha === f.sha256 ? 'var(--accent)' : undefined,
                       }}
                     >
                       <button
@@ -573,41 +688,40 @@ export function InspectorPane({
                           flex: 1,
                           minWidth: 0,
                         }}
-                        onClick={() => setViewingAttId(att.id)}
+                        onClick={() => setViewingSha(f.sha256)}
                       >
                         <div style={{ fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {att.filename}
+                          {f.original_name}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                          {(att.size_bytes / 1024).toFixed(1)} KB
+                          sha256:{f.sha256.slice(0, 10)}… · {(f.size_bytes / 1024).toFixed(1)} KB
+                          {f.pages ? ` · ${f.pages}p` : ''}
+                          {f.word_count ? ` · ${f.word_count}w` : ''}
                         </div>
                       </button>
                       <div style={{ display: 'flex', gap: 4 }}>
                         <a
                           className="icon-btn"
-                          href={api.getAttachmentUrl(att.id, false)}
+                          href={api.getAttachmentUrl(f.sha256, f.original_name, false)}
                           target="_blank"
                           rel="noreferrer"
                           title="Open in new tab"
-                          aria-label={`Open ${att.filename} in new tab`}
                         >
                           <ExternalLink size={14} />
                         </a>
                         <a
                           className="icon-btn"
-                          href={api.getAttachmentUrl(att.id, true)}
-                          download={att.filename}
+                          href={api.getAttachmentUrl(f.sha256, f.original_name, true)}
+                          download={f.original_name}
                           title="Download PDF"
-                          aria-label={`Download ${att.filename}`}
                         >
                           <Download size={14} />
                         </a>
                         <button
                           type="button"
                           className="icon-btn"
-                          title="Delete PDF"
-                          aria-label={`Delete ${att.filename}`}
-                          onClick={() => void handleDeletePdf(att.id, att.filename)}
+                          title="Unlink PDF"
+                          onClick={() => void handleUnlinkPdf(f.sha256, f.original_name)}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -616,14 +730,14 @@ export function InspectorPane({
                   ))}
                 </div>
 
-                {viewingAttId && (
+                {viewingFile && (
                   <iframe
                     title="PDF preview"
-                    src={api.getAttachmentUrl(viewingAttId, false)}
+                    src={api.getAttachmentUrl(viewingFile.sha256, viewingFile.original_name, false)}
                     style={{
                       width: '100%',
                       flex: 1,
-                      minHeight: 420,
+                      minHeight: 400,
                       border: '1px solid var(--border)',
                       borderRadius: 'var(--radius-sm)',
                       background: '#fff',
@@ -639,10 +753,7 @@ export function InspectorPane({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="field" style={{ marginBottom: 0 }}>
               <label>Citation Style (Offline CSL)</label>
-              <select
-                value={style}
-                onChange={(e) => setStyle(e.target.value as CitationStyleId)}
-              >
+              <select value={style} onChange={(e) => setStyle(e.target.value as CitationStyleId)}>
                 {CITATION_STYLES.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.label}
@@ -656,11 +767,7 @@ export function InspectorPane({
                 <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                   Bibliography Entry
                 </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void copyText('bib', formattedBib)}
-                >
+                <button type="button" className="btn btn-sm" onClick={() => void copyText('bib', formattedBib)}>
                   {copiedKey === 'bib' ? <Check size={12} /> : <Copy size={12} />} Copy
                 </button>
               </div>
@@ -668,17 +775,8 @@ export function InspectorPane({
             </div>
 
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                  In-Text & LaTeX
-                </span>
-              </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void copyText('intext', formattedInText)}
-                >
+                <button type="button" className="btn btn-sm" onClick={() => void copyText('intext', formattedInText)}>
                   {copiedKey === 'intext' ? <Check size={12} /> : <Copy size={12} />} {formattedInText}
                 </button>
                 <button
@@ -686,8 +784,7 @@ export function InspectorPane({
                   className="btn btn-sm"
                   onClick={() => void copyText('latex', `\\cite{${reference.cite_key}}`)}
                 >
-                  {copiedKey === 'latex' ? <Check size={12} /> : <Copy size={12} />}{' '}
-                  {`\\cite{${reference.cite_key}}`}
+                  {copiedKey === 'latex' ? <Check size={12} /> : <Copy size={12} />} {`\\cite{${reference.cite_key}}`}
                 </button>
               </div>
             </div>
@@ -697,11 +794,7 @@ export function InspectorPane({
                 <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                   BibTeX
                 </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void copyText('bibtex', bibtex)}
-                >
+                <button type="button" className="btn btn-sm" onClick={() => void copyText('bibtex', bibtex)}>
                   {copiedKey === 'bibtex' ? <Check size={12} /> : <Copy size={12} />} Copy BibTeX
                 </button>
               </div>
@@ -713,7 +806,7 @@ export function InspectorPane({
         {tab === 'notes' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, height: '100%' }}>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              Notes are full-text indexed and searchable from the main search bar.
+              Saved to <code>notes/{reference.cite_key}.md</code> (git-tracked &amp; FTS5-indexed).
             </div>
             <textarea
               style={{
@@ -727,7 +820,7 @@ export function InspectorPane({
                 fontSize: 13,
                 lineHeight: 1.55,
               }}
-              placeholder="Write your reading notes, key takeaways, methods, or quotes (Markdown supported)..."
+              placeholder="Write your reading notes in Markdown..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               onBlur={() => void handleSaveNotes()}
@@ -738,7 +831,7 @@ export function InspectorPane({
               onClick={() => void handleSaveNotes()}
               disabled={notes === reference.notes}
             >
-              Save Notes
+              Save notes/{reference.cite_key}.md
             </button>
           </div>
         )}

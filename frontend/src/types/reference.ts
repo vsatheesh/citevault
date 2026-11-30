@@ -9,7 +9,28 @@ export type ItemType =
   | 'preprint'
   | 'misc'
 
-export type ReadStatus = 'unread' | 'reading' | 'read'
+export type ReadingStatus = 'unread' | 'skimmed' | 'reading' | 'read'
+
+export type PaperLabel =
+  | 'Foundational'
+  | 'Method'
+  | 'Benchmark'
+  | 'Review'
+  | 'Tool'
+  | 'Pipeline'
+
+export type AccessStatus =
+  | 'unchecked'
+  | 'retrieved-pdf'
+  | 'retrieved-text'
+  | 'free-not-downloaded'
+  | 'no-open-copy-found'
+
+export type RetractionStatus =
+  | 'none'
+  | 'retracted'
+  | 'corrected'
+  | 'expression-of-concern'
 
 export interface Author {
   family: string
@@ -17,104 +38,120 @@ export interface Author {
   literal?: string | null
 }
 
-export interface Tag {
-  id: string
-  name: string
-  color?: string | null
-  count: number
+export interface ProvenanceEntry {
+  source: string
+  date: string
 }
 
-export interface Collection {
-  id: string
-  name: string
-  parent_id?: string | null
-  color?: string | null
-  created_at: string
-  count: number
+export interface VerificationEntry {
+  source: string
+  date: string
+  checked_against_abstract: boolean
+  notes?: string | null
 }
 
-export interface Attachment {
-  id: string
-  ref_id: string
-  filename: string
+export interface CustomFields {
+  areas: string[]
+  pipeline_step?: string | null
+  label?: PaperLabel | null
+  species: string[]
+  data_type: string[]
+  language_or_workflow?: string | null
+  plant_support?: string | null
+  containers: string[]
+  models: string[]
+  must_read: boolean
+  reading_status: ReadingStatus
+  review_section?: string | null
+  contribution?: string | null
+  extra?: Record<string, unknown>
+}
+
+export interface QualityStatus {
+  doi_verified: boolean
+  doi_verified_at?: string | null
+  retraction_status: RetractionStatus
+  retraction_notice_doi?: string | null
+}
+
+export interface AccessInfo {
+  status: AccessStatus
+  checked_at?: string | null
+  source?: string | null
+  oa_url?: string | null
+  license?: string | null
+  notes?: string | null
+}
+
+export interface FileEntry {
+  sha256: string
+  original_name: string
   mime_type: string
   size_bytes: number
-  created_at: string
+  pages?: number | null
+  word_count?: number | null
+  title_match_score?: number | null
+  validated: boolean
+  added_at: string
 }
 
 export interface ReferenceItem {
-  id: string
+  schema_version: number
   cite_key: string
   item_type: ItemType
   title: string
   authors: Author[]
   year?: number | null
-  date_str?: string | null
+  date?: string | null
   journal?: string | null
   volume?: string | null
   issue?: string | null
   pages?: string | null
   publisher?: string | null
   doi?: string | null
+  version_dois: string[]
+  preprint_doi?: string | null
+  published_doi?: string | null
   pmid?: string | null
   arxiv_id?: string | null
   url?: string | null
   abstract?: string | null
+  tags: string[]
+  custom: CustomFields
+  verification: Record<string, VerificationEntry>
+  _provenance: Record<string, ProvenanceEntry>
+  quality: QualityStatus
+  access: AccessInfo
+  files: FileEntry[]
   notes: string
-  extra: Record<string, unknown>
-  is_favorite: boolean
-  read_status: ReadStatus
-  created_at: string
-  updated_at: string
-  collection_ids: string[]
-  tags: Tag[]
-  attachments: Attachment[]
   csl_json: Record<string, unknown>
 }
 
-export interface ReferenceCreate {
-  cite_key?: string | null
-  item_type: ItemType
-  title: string
-  authors: Author[]
-  year?: number | null
-  date_str?: string | null
-  journal?: string | null
-  volume?: string | null
-  issue?: string | null
-  pages?: string | null
-  publisher?: string | null
-  doi?: string | null
-  pmid?: string | null
-  arxiv_id?: string | null
-  url?: string | null
-  abstract?: string | null
-  notes?: string
-  extra?: Record<string, unknown>
-  is_favorite?: boolean
-  read_status?: ReadStatus
-  collection_ids?: string[]
-  tag_ids?: string[]
-  tag_names?: string[]
+export interface FacetCount {
+  name: string
+  count: number
 }
-
-export interface ReferenceUpdate extends Partial<ReferenceCreate> {}
 
 export interface ReferenceListResponse {
   items: ReferenceItem[]
   total: number
   stats: {
     all: number
-    favorites: number
+    must_read: number
     unread: number
-    reading: number
-    read: number
+    unverified: number
+    needs_pdf: number
+  }
+  facets: {
+    tags: FacetCount[]
+    areas: FacetCount[]
+    labels: FacetCount[]
   }
 }
 
 export interface ImportPreviewItem {
   source: string
-  reference?: ReferenceCreate | null
+  record?: Record<string, unknown> | null
   duplicate_of?: string | null
   duplicate_title?: string | null
   error?: string | null
@@ -129,6 +166,12 @@ export interface ImportCommitResponse {
   skipped_count: number
 }
 
+export interface CompareResponse {
+  columns: { key: string; label: string }[]
+  rows: Record<string, string>[]
+  markdown: string
+}
+
 export const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   'article-journal': 'Journal Article',
   'paper-conference': 'Conference Paper',
@@ -139,4 +182,21 @@ export const ITEM_TYPE_LABELS: Record<ItemType, string> = {
   webpage: 'Webpage',
   preprint: 'Preprint',
   misc: 'Other',
+}
+
+export const PAPER_LABELS: PaperLabel[] = [
+  'Foundational',
+  'Method',
+  'Benchmark',
+  'Review',
+  'Tool',
+  'Pipeline',
+]
+
+export const ACCESS_STATUS_LABELS: Record<AccessStatus, string> = {
+  unchecked: 'Unchecked',
+  'retrieved-pdf': 'PDF Stored',
+  'retrieved-text': 'Full Text',
+  'free-not-downloaded': 'Free (Link)',
+  'no-open-copy-found': 'No OA Found',
 }

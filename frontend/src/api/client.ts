@@ -1,14 +1,11 @@
 import type {
-  Attachment,
-  Collection,
+  CompareResponse,
+  FileEntry,
   ImportCommitResponse,
   ImportResolveResponse,
-  ReadStatus,
-  ReferenceCreate,
+  ReadingStatus,
   ReferenceItem,
   ReferenceListResponse,
-  ReferenceUpdate,
-  Tag,
 } from '../types/reference'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -23,7 +20,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let message = `Request failed (${res.status})`
     try {
       const data = await res.json()
-      if (data?.detail) message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)
+      if (data?.detail) {
+        message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)
+      }
     } catch {
       // ignore
     }
@@ -34,22 +33,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export interface ReferenceQuery {
   q?: string
-  collection_id?: string
-  tag_id?: string
-  favorite?: boolean
-  read_status?: ReadStatus
-  item_type?: string
-  year_from?: number
-  year_to?: number
+  tag?: string
+  area?: string
+  label?: string
+  reading_status?: ReadingStatus
+  access_status?: string
+  must_read?: boolean
+  unverified?: boolean
   sort?: string
   order?: 'asc' | 'desc'
 }
 
 export const api = {
+  health(): Promise<{ status: string; library: string; records: number }> {
+    return request('/api/health')
+  },
+
   listReferences(query: ReferenceQuery): Promise<ReferenceListResponse> {
     const params = new URLSearchParams()
     Object.entries(query).forEach(([k, v]) => {
-      if (v !== undefined && v !== null && v !== '') {
+      if (v !== undefined && v !== null && v !== '' && v !== false) {
         params.set(k, String(v))
       }
     })
@@ -57,39 +60,31 @@ export const api = {
     return request<ReferenceListResponse>(`/api/references${qs ? `?${qs}` : ''}`)
   },
 
-  createReference(data: ReferenceCreate): Promise<ReferenceItem> {
+  createReference(data: Record<string, unknown>): Promise<ReferenceItem> {
     return request<ReferenceItem>('/api/references', {
       method: 'POST',
       body: JSON.stringify(data),
     })
   },
 
-  updateReference(id: string, data: ReferenceUpdate): Promise<ReferenceItem> {
-    return request<ReferenceItem>(`/api/references/${id}`, {
+  updateReference(citeKey: string, data: Record<string, unknown>): Promise<ReferenceItem> {
+    return request<ReferenceItem>(`/api/references/${encodeURIComponent(citeKey)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     })
   },
 
-  deleteReference(id: string): Promise<{ deleted: boolean }> {
-    return request(`/api/references/${id}`, { method: 'DELETE' })
+  deleteReference(citeKey: string): Promise<{ deleted: boolean }> {
+    return request(`/api/references/${encodeURIComponent(citeKey)}`, { method: 'DELETE' })
   },
 
   batchAction(payload: {
-    ids: string[]
-    action:
-      | 'add_collection'
-      | 'remove_collection'
-      | 'add_tag'
-      | 'remove_tag'
-      | 'set_read_status'
-      | 'set_favorite'
-      | 'delete'
-    collection_id?: string
-    tag_id?: string
-    tag_name?: string
-    read_status?: ReadStatus
-    is_favorite?: boolean
+    cite_keys: string[]
+    action: 'add_tag' | 'add_area' | 'set_reading_status' | 'set_must_read' | 'delete'
+    tag?: string
+    area?: string
+    reading_status?: ReadingStatus
+    must_read?: boolean
   }): Promise<{ affected: number }> {
     return request('/api/references/batch', {
       method: 'POST',
@@ -97,44 +92,26 @@ export const api = {
     })
   },
 
-  listCollections(): Promise<Collection[]> {
-    return request<Collection[]>('/api/collections')
+  verifyReference(citeKey: string): Promise<{ notes: string[]; record: ReferenceItem }> {
+    return request(`/api/references/${encodeURIComponent(citeKey)}/verify`, { method: 'POST' })
   },
 
-  createCollection(data: { name: string; parent_id?: string | null; color?: string | null }): Promise<Collection> {
-    return request<Collection>('/api/collections', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    })
+  resolveOa(citeKey: string): Promise<{
+    status: string
+    source?: string | null
+    oa_url?: string | null
+    notes?: string | null
+    record: ReferenceItem
+  }> {
+    return request(`/api/references/${encodeURIComponent(citeKey)}/oa`, { method: 'POST' })
   },
 
-  updateCollection(
-    id: string,
-    data: { name?: string; parent_id?: string | null; color?: string | null },
-  ): Promise<Collection> {
-    return request<Collection>(`/api/collections/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(data),
-    })
-  },
-
-  deleteCollection(id: string): Promise<{ deleted: boolean }> {
-    return request(`/api/collections/${id}`, { method: 'DELETE' })
-  },
-
-  listTags(): Promise<Tag[]> {
-    return request<Tag[]>('/api/tags')
-  },
-
-  createTag(data: { name: string; color?: string | null }): Promise<Tag> {
-    return request<Tag>('/api/tags', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    })
-  },
-
-  deleteTag(id: string): Promise<{ deleted: boolean }> {
-    return request(`/api/tags/${id}`, { method: 'DELETE' })
+  getCompare(area?: string, label?: string): Promise<CompareResponse> {
+    const params = new URLSearchParams()
+    if (area) params.set('area', area)
+    if (label) params.set('label', label)
+    const qs = params.toString()
+    return request<CompareResponse>(`/api/compare${qs ? `?${qs}` : ''}`)
   },
 
   resolveIdentifiers(identifiers: string[]): Promise<ImportResolveResponse> {
@@ -161,9 +138,9 @@ export const api = {
   },
 
   commitImport(payload: {
-    references: ReferenceCreate[]
-    collection_id?: string | null
-    tag_names?: string[]
+    records: Record<string, unknown>[]
+    tags?: string[]
+    areas?: string[]
     skip_duplicates?: boolean
   }): Promise<ImportCommitResponse> {
     return request<ImportCommitResponse>('/api/import/commit', {
@@ -172,39 +149,47 @@ export const api = {
     })
   },
 
-  importPdf(file: File, collectionId?: string | null, tagNames?: string): Promise<ReferenceItem> {
+  importPdf(file: File, areas = '', tags = '', skipValidation = false): Promise<ReferenceItem> {
     const fd = new FormData()
     fd.append('file', file)
-    if (collectionId) fd.append('collection_id', collectionId)
-    if (tagNames) fd.append('tag_names', tagNames)
+    if (areas) fd.append('areas', areas)
+    if (tags) fd.append('tags', tags)
+    if (skipValidation) fd.append('skip_validation', 'true')
     return request<ReferenceItem>('/api/import/pdf', {
       method: 'POST',
       body: fd,
     })
   },
 
-  uploadAttachment(refId: string, file: File): Promise<Attachment> {
+  uploadAttachment(citeKey: string, file: File, skipValidation = false): Promise<FileEntry> {
     const fd = new FormData()
     fd.append('file', file)
-    return request<Attachment>(`/api/references/${refId}/attachments`, {
+    if (skipValidation) fd.append('skip_validation', 'true')
+    return request<FileEntry>(`/api/references/${encodeURIComponent(citeKey)}/attachments`, {
       method: 'POST',
       body: fd,
     })
   },
 
-  deleteAttachment(attachmentId: string): Promise<{ deleted: boolean }> {
-    return request(`/api/attachments/${attachmentId}`, { method: 'DELETE' })
+  unlinkAttachment(citeKey: string, sha256: string): Promise<{ deleted: boolean }> {
+    return request(
+      `/api/references/${encodeURIComponent(citeKey)}/attachments/${encodeURIComponent(sha256)}`,
+      { method: 'DELETE' },
+    )
   },
 
-  getAttachmentUrl(attachmentId: string, download = false): string {
-    return `/api/attachments/${attachmentId}/file${download ? '?download=true' : ''}`
+  getAttachmentUrl(sha256: string, filename: string, download = false): string {
+    const params = new URLSearchParams({ filename })
+    if (download) params.set('download', 'true')
+    return `/api/attachments/${encodeURIComponent(sha256)}/file?${params.toString()}`
   },
 
   async exportText(payload: {
-    ids?: string[]
-    collection_id?: string
-    tag_id?: string
-    format: 'bibtex' | 'ris' | 'csl-json'
+    cite_keys?: string[]
+    tag?: string
+    area?: string
+    label?: string
+    format: 'bibtex' | 'ris' | 'csl-json' | 'compare-md' | 'compare-csv'
   }): Promise<string> {
     const res = await fetch('/api/export', {
       method: 'POST',

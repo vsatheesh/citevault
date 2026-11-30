@@ -14,13 +14,13 @@ See the full **[User Manual](USER_MANUAL.md)** for detailed instructions on inst
 
 ## Screenshots
 
-| Add References (DOI / PMID / arXiv / PDF / BibTeX / RIS) | Live Offline Citations & BibTeX |
+| Single-Click DOI + Auto OA PDF Import | Interactive Comparison Table |
 | :---: | :---: |
-| ![Import Modal](docs/screenshots/import-modal.png) | ![Cite Inspector](docs/screenshots/cite-inspector.png) |
+| ![Import Modal](docs/screenshots/import-modal.png) | ![Compare View](docs/screenshots/compare-view.png) |
 
-| Bulk Export (BibTeX / RIS / CSL-JSON / Bibliography) |
-| :---: |
-| ![Export Modal](docs/screenshots/export-modal.png) |
+| Live Offline Citations & BibTeX | Bulk Export (BibTeX / RIS / CSL-JSON / Tables) |
+| :---: | :---: |
+| ![Cite Inspector](docs/screenshots/cite-inspector.png) | ![Export Modal](docs/screenshots/export-modal.png) |
 
 ## Quick Start
 

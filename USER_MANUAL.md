@@ -99,6 +99,9 @@ Click **+ Add Reference** in the top toolbar to open the import dialog.
 - Click any Area, Label, or Tag in the sidebar to filter immediately.
 
 ### Interactive Comparison Table
+
+![Interactive Comparison Table View](docs/screenshots/compare-view.png)
+
 - Click **Compare** in the top toolbar to view your filtered papers as a structured table built from each record's `custom:` fields (`Year`, `Label`, `Language / Workflow`, `Plant Support`, `Data Types`, `Containers`, `Models`, `Access`, `Abstract Checked`).
 - Click any row to edit its fields in the Inspector, or use **Copy Markdown** / **Download CSV** to export the table directly into your manuscript.
 

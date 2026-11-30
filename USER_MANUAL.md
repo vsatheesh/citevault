@@ -1,6 +1,6 @@
 # CiteVault User Manual
 
-**CiteVault** is a local-first reference management web application. All of your references, collections, tags, notes, and attached PDFs stay on your machine inside a single portable `./data/` directory.
+**CiteVault** is a local-first, git-friendly reference manager with both a **CLI + Python library** and a **local 3-pane Web UI** backed by the exact same plain-text YAML records (`records/*.yaml`), Markdown notes (`notes/*.md`), and SHA-256 content-addressed PDF store (`files/sha256/`).
 
 ---
 
@@ -21,7 +21,8 @@ make setup
 
 | Mode | Command | URL | When to use |
 | :--- | :--- | :--- | :--- |
-| **Local App (Recommended)** | `make serve` | `http://127.0.0.1:8420` | Everyday use — builds and serves everything on one port |
+| **Local App (Recommended)** | `make serve` | `http://127.0.0.1:8420` | Builds and serves the unified Web UI on one port |
+| **Any Library Folder** | `citevault ui --lib ~/my-reading-list` | `http://127.0.0.1:8420` | Open the Web UI directly on any git-tracked library folder |
 | **Development Mode** | `make dev` | `http://127.0.0.1:5173` | Live hot-reloading while modifying the code |
 | **Custom Port** | `PORT=9000 make serve` | `http://127.0.0.1:9000` | If port `8420` is already occupied |
 
@@ -34,19 +35,21 @@ CiteVault uses a 3-pane academic workspace:
 ![CiteVault 3-Pane Workspace](docs/screenshots/workspace-overview.png)
 
 1. **Left Sidebar**
-   - **Library Views**: *All References*, *Favorites*, *Unread*, and *Recently Added*.
-   - **Collections**: Hierarchical folders for grouping papers by project, chapter, or topic.
-   - **Tags**: Color-coded labels for cross-cutting themes.
+   - **Library Views**: *All References*, *Must Read*, *Unread*, *Unverified (LLM)*, and *Needs PDF*.
+   - **Areas**: Many-to-many research areas (e.g., `phosphate starvation`, `gwas`, `workflow-management`).
+   - **Labels**: Typed paper roles (`Foundational`, `Method`, `Benchmark`, `Review`, `Tool`, `Pipeline`).
+   - **Tags**: Free-form tags for cross-cutting themes.
    - **Theme Toggle** (top-right sun/moon icon): Follows your OS light/dark preference by default; click to override or return to system mode.
-2. **Center Reference List**
-   - **Search Bar (`⌘K` / `Ctrl+K`)**: Instant full-text search across titles, authors, journals, abstracts, notes, DOIs, cite keys, tags, and attached PDF text.
-   - **Filter & Sort Bar**: Filter by item type or read status, and sort by Date Added, Year, Title, Author, Journal, or Search Relevance.
-   - **Batch Actions**: Check multiple items to add them to a collection, apply a tag, mark them as Read, export them, or delete them in one step.
-3. **Right Inspector Pane** (appears when you click a reference)
-   - **Info**: View and edit metadata, open external DOI/arXiv/PubMed links, assign collections and tags, and update read status.
-   - **PDF**: Attach, view inline, open in a new tab, download, or remove PDF files.
+2. **Center Workspace (List & Compare Views)**
+   - **Search Bar (`⌘K` / `Ctrl+K`)**: Instant full-text search across titles, authors, journals, abstracts, notes, DOIs, cite keys, tags, and areas.
+   - **List / Compare Switcher**: Toggle between the compact reference list and the interactive **Comparison Table** built from typed `custom:` fields.
+   - **Filter & Sort Bar**: Filter by Label or Reading Status, and sort by Year, Cite Key, Title, or Author.
+   - **Batch Actions**: Check multiple items to add an area, apply a tag, mark them as Read, export them, or delete them in one step.
+3. **Right Inspector Pane** (appears when you click a paper)
+   - **Info**: Edit metadata and typed custom fields, run **Verify DOI** (Crossref + retraction check) or **Find OA PDF**, mark LLM fields as **Verified**, and open external DOI links.
+   - **PDF**: Attach validated PDFs by SHA-256, view inline, open in a new tab, download, or unlink.
    - **Cite**: Live formatted citations (APA 7th, Nature, IEEE, Chicago, MLA 9th), in-text citations, LaTeX `\cite{key}`, and BibTeX with 1-click copy.
-   - **Notes**: Markdown reading notes that are automatically full-text indexed.
+   - **Notes**: Edits `notes/<cite_key>.md` directly in Markdown (git-tracked and FTS5-indexed).
 
 ---
 
@@ -56,75 +59,71 @@ Click **+ Add Reference** in the top toolbar to open the import dialog.
 
 ![Add References Modal](docs/screenshots/import-modal.png)
 
-### A. By Identifier (DOI, PMID, or arXiv ID)
+### A. By Identifier — Single-Click DOI / PMID / arXiv + Auto OA PDF
 1. Select the **DOI / PMID / arXiv** tab.
-2. Paste one or more identifiers (one per line or comma-separated). Supported formats include:
-   - DOI: `10.1038/nature14539` or `https://doi.org/10.1038/nature14539`
-   - PubMed: `PMID:26017442` or `26017442`
+2. Paste one or more identifiers (one per line or comma-separated):
+   - DOI: `10.1038/s41467-025-63406-1` or `https://doi.org/10.1038/nature14539`
+   - PubMed: `PMID:34035898` or `34035898`
    - arXiv: `1706.03762`, `arXiv:1706.03762v7`, or `https://arxiv.org/abs/1706.03762`
-3. Click **Fetch Metadata** to preview the resolved entries.
-4. Optionally choose a target **Collection** and **Tags**, review any **Duplicate** warnings, and click **Import**.
+3. Optionally enter comma-separated **Areas** and **Tags**.
+4. Leave **"Automatically download & validate Open-Access PDF when available"** checked (default).
+5. Click **Add & Fetch PDF** — in one click, CiteVault resolves metadata, writes `records/<cite_key>.yaml`, and automatically downloads, validates, and attaches the Open-Access PDF (via arXiv, Unpaywall, OpenAlex, Europe PMC, Crossref, or Semantic Scholar).
+   - Prefer to inspect a batch before saving? Click **Preview First** instead, review any **Duplicate** badges, and then click **Import**.
 
 ### B. By PDF Upload
 1. Select the **PDF Upload** tab.
 2. Drag and drop one or more `.pdf` files (or click to browse).
-3. Optionally select a **Collection** and comma-separated **Tags**.
+3. Optionally enter **Areas** and **Tags** (or check *Skip PDF validation gate* for short/scanned PDFs).
 4. Click **Upload & Import**.
-   - CiteVault scans the first pages of each PDF for a **DOI** or **arXiv ID** and automatically fetches complete metadata from Crossref/OpenAlex/arXiv.
-   - If no identifier is found, CiteVault falls back to the PDF's embedded title/author metadata (or filename).
-   - The PDF is saved locally in `./data/pdfs/` and its text is indexed for full-text search.
+   - CiteVault scans the first pages for a **DOI** or **arXiv ID** to auto-fetch full metadata (falling back to embedded PDF metadata if none is found).
+   - The PDF is validated and stored by SHA-256 hash in `files/sha256/`.
 
 ### C. By BibTeX (`.bib`) or RIS (`.ris`)
 1. Select the **BibTeX / RIS** tab.
 2. Either drag-and-drop a `.bib` or `.ris` file, or paste raw BibTeX/RIS text and click **Parse Text**.
-3. Preview the parsed entries (duplicates are automatically flagged), choose an optional collection/tags, and click **Import**.
+3. Preview the parsed entries (duplicates are flagged automatically), optionally enter **Areas** and **Tags**, choose whether to auto-download OA PDFs, and click **Import**.
 
 ### D. Manual Entry
 1. Select the **Manual Entry** tab.
-2. Fill in the Title, Authors (semicolon-separated as `Last, First`, e.g., `Vaswani, Ashish; Shazeer, Noam`), Item Type, Year, Journal/Venue, DOI/URL, Collection, and Tags.
-3. Click **Save Reference**.
+2. Fill in Title, Authors (`Last, First; Last, First`), Type, Year, Journal/Venue, DOI/URL, Areas, and Tags.
+3. Click **Save YAML Record**.
 
-> **Cite Keys**: CiteVault automatically generates clean, unique cite keys (e.g., `vaswani2017attention`, appending `a`, `b`, ... on collision). You can customize any cite key in the **Info** tab of the Inspector.
+> **Cite Keys**: CiteVault automatically generates clean, unique cite keys (e.g., `ge2025cis`, appending `a`, `b`, ... on collision).
 
 ---
 
-## 4. Organizing & Searching Your Library
+## 4. Organizing, Comparing & Searching Your Library
 
-### Collections (Nested Folders)
-- Click the **New Collection** icon (`Folder+`) in the sidebar to create a top-level collection.
-- Hover over an existing collection and click **`+`** to create a nested sub-collection, or the **Trash** icon to delete it (deleting a collection never deletes the references inside).
-- Clicking a parent collection displays references in that collection **and** all of its sub-collections.
+### Areas, Labels & Tags
+- Use **Areas** for multi-topic grouping (a paper can belong to multiple areas), **Labels** for paper role (`Foundational`, `Method`, `Benchmark`, `Review`, `Tool`, `Pipeline`), and **Tags** for fine-grained keywords.
+- Click any Area, Label, or Tag in the sidebar to filter immediately.
 
-### Tags
-- Add tags to a paper from the **Info** tab in the Inspector, during import, or via the **Batch Action** bar.
-- Click any tag pill in the sidebar to filter by that tag; click it again to clear the filter.
-- Right-click a tag pill in the sidebar to delete it globally.
+### Interactive Comparison Table
+- Click **Compare** in the top toolbar to view your filtered papers as a structured table built from each record's `custom:` fields (`Year`, `Label`, `Language / Workflow`, `Plant Support`, `Data Types`, `Containers`, `Models`, `Access`, `Abstract Checked`).
+- Click any row to edit its fields in the Inspector, or use **Copy Markdown** / **Download CSV** to export the table directly into your manuscript.
 
 ### Full-Text Search
 - Press **`⌘K`** (macOS) or **`Ctrl+K`** (Windows/Linux) to jump to the search bar.
-- Search matches words and prefixes across:
-  - Titles, Authors, Journals, and Cite Keys
-  - Abstracts and DOIs
-  - Tags and your Markdown Notes
-  - Extracted text inside attached PDFs
+- Search matches words and prefixes across titles, authors, journals, cite keys, abstracts, DOIs, tags, areas, contributions, and Markdown notes via the rebuildable SQLite FTS5 index.
 
 ---
 
 ## 5. Working with PDFs & Notes
 
-### Attaching & Viewing PDFs
+### Attaching, Validating & Viewing PDFs
 1. Select a reference and click the **PDF** tab in the right Inspector pane.
-2. Drag and drop a `.pdf` file (or click the dropzone) to attach it.
-3. Attached PDFs appear with quick actions:
+2. Drag and drop a `.pdf` file (or click the dropzone) to validate and attach it by SHA-256.
+   - If a PDF is rejected by the validation gate (e.g. a 1-page figure or short scanned file), you can choose to attach it anyway.
+3. Attached PDFs display their SHA-256 prefix, size, page count, and word count, with quick actions:
    - **Click the filename** to preview it inline in the embedded PDF viewer.
-   - **External link icon** to open the PDF full-screen in a new browser tab.
-   - **Download icon** to save a copy to your computer.
-   - **Trash icon** to remove the attachment (also removes the file from `./data/pdfs/`).
-- References with attached PDFs display a **`PDF`** badge in the main list.
+   - **External link icon** to open full-screen in a new browser tab.
+   - **Download icon** to save a copy.
+   - **Trash icon** to unlink the PDF from the record.
+- You can also click **Find OA PDF** in the **Info** tab at any time to run the Open-Access resolver on an existing paper.
 
 ### Reading Notes
-- Open the **Notes** tab in the Inspector to jot down summaries, methods, or quotes in Markdown.
-- Notes save automatically when you click out of the editor (or click **Save Notes**) and are immediately searchable via the main search bar.
+- Open the **Notes** tab in the Inspector to write notes in Markdown.
+- Notes are saved directly to `notes/<cite_key>.md` (git-tracked and immediately searchable).
 
 ---
 
@@ -136,11 +135,7 @@ Click **+ Add Reference** in the top toolbar to open the import dialog.
 
 1. Select a reference and open the **Cite** tab in the Inspector.
 2. Pick a style (**APA 7th**, **Nature**, **IEEE**, **Chicago (Author-Date)**, or **MLA 9th**). All styles render 100% offline.
-3. Click **Copy** next to:
-   - **Bibliography Entry**
-   - **In-Text Citation** (e.g., `(LeCun et al., 2015)`)
-   - **LaTeX Command** (e.g., `\cite{lecun2015deep}`)
-   - **BibTeX Entry**
+3. Click **Copy** next to Bibliography Entry, In-Text Citation, LaTeX `\cite{key}`, or BibTeX.
 
 ### Bulk Export
 
@@ -151,32 +146,34 @@ Click **+ Add Reference** in the top toolbar to open the import dialog.
 3. Choose the **Format**:
    - **BibTeX (`.bib`)** — for LaTeX / Overleaf
    - **RIS (`.ris`)** — for Zotero, EndNote, Mendeley, etc.
-   - **CSL-JSON (`.json`)** — standard structured citation JSON
-   - **Formatted Bibliography (`.txt`)** — formatted in APA, Nature, IEEE, Chicago, or MLA
+   - **CSL-JSON (`.json`)** — for Pandoc / Word / Google Docs + CSL
+   - **Comparison Table (Markdown `.md` or CSV `.csv`)**
+   - **Formatted Bibliography (`.txt`)** — APA, Nature, IEEE, Chicago, or MLA
 4. Click **Copy** or **Download File**.
 
 ---
 
 ## 7. Data Storage, Backup & Configuration
 
-All local data lives in the `./data/` directory by default:
+Both the CLI and the Web UI share the exact same library layout (defaults to `./library/` when running `make serve`, or any folder passed via `citevault ui --lib <path>` or `CITEVAULT_LIB`):
 
 ```text
-data/
-├── library.db    # SQLite database (metadata, collections, tags, notes, FTS5 index)
-└── pdfs/         # Stored PDF attachments
+library/
+├── .gitignore            # tracks records/ & notes/; ignores files/ & .citevault/
+├── citevault.toml        # filename template & PDF validation thresholds
+├── records/              # one plain-text YAML file per paper (git-tracked)
+├── notes/                # Markdown notes linked by cite_key (git-tracked)
+├── files/sha256/         # content-addressed PDFs (sync via Syncthing / rclone)
+└── .citevault/           # disposable SQLite FTS5 index & HTTP cache
 ```
-
-### Backing Up Your Library
-Copy or sync the `./data/` folder to any backup drive or cloud folder. To restore, place the `data/` folder back into the project directory (or point `CITEVAULT_DATA_DIR` to it).
 
 ### Environment Variables
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PORT` | `8420` | Port used by `make serve` / `make dev` |
-| `CITEVAULT_DATA_DIR` | `./data` | Custom directory for `library.db` and `pdfs/` |
-| `CITEVAULT_DB_PATH` | `<data_dir>/library.db` | Explicit path to the SQLite database file |
-| `CITEVAULT_PDFS_DIR` | `<data_dir>/pdfs` | Explicit path to the PDF storage directory |
+| `CITEVAULT_LIB` | `./library` (or cwd) | Path to the CiteVault library directory |
+| `CITEVAULT_EMAIL` | *(none)* | Contact email for Crossref / Unpaywall / OpenAlex polite pools (also configurable in `~/.config/citevault/config.toml`) |
+| `S2_API_KEY` | *(none)* | Optional Semantic Scholar API key |
 
 ---
 

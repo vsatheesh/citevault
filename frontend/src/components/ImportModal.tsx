@@ -15,7 +15,7 @@ interface ImportModalProps {
   open: boolean
   onClose: () => void
   defaultArea?: string
-  onImported: (count: number, skipped: number) => void
+  onImported: (count: number, skipped: number, pdfsFetched?: number) => void
 }
 
 type ImportTab = 'identifier' | 'pdf' | 'file' | 'manual'
@@ -33,6 +33,7 @@ export function ImportModal({
   const [areaInput, setAreaInput] = useState(defaultArea ?? '')
   const [tagInput, setTagInput] = useState('')
   const [skipDuplicates, setSkipDuplicates] = useState(true)
+  const [fetchOaPdf, setFetchOaPdf] = useState(true)
   const [skipPdfValidation, setSkipPdfValidation] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -69,6 +70,54 @@ export function ImportModal({
       setPreviews(res.items)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to resolve identifiers')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleQuickAddIds = async () => {
+    const lines = idInput
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (lines.length === 0) return
+    setLoading(true)
+    setError(null)
+    try {
+      const resolved = await api.resolveIdentifiers(lines)
+      const errors = resolved.items.filter((i) => i.error).map((i) => `${i.source}: ${i.error}`)
+      const recs = resolved.items
+        .filter((i) => i.record && !i.error)
+        .map((i) => i.record as Record<string, unknown>)
+      if (recs.length === 0) {
+        setError(errors.join('; ') || 'No valid references found')
+        setPreviews(resolved.items)
+        return
+      }
+      const tags = tagInput
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+      const areas = areaInput
+        .split(',')
+        .map((a) => a.trim())
+        .filter(Boolean)
+      const res = await api.commitImport({
+        records: recs,
+        tags,
+        areas,
+        skip_duplicates: skipDuplicates,
+        fetch_oa_pdf: fetchOaPdf,
+      })
+      onImported(res.imported.length, res.skipped_count, res.pdfs_fetched ?? 0)
+      if (errors.length > 0) {
+        setError(errors.join('; '))
+      } else {
+        setIdInput('')
+        resetAndClose()
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Import failed')
     } finally {
       setLoading(false)
     }
@@ -124,8 +173,9 @@ export function ImportModal({
         tags,
         areas,
         skip_duplicates: skipDuplicates,
+        fetch_oa_pdf: fetchOaPdf,
       })
-      onImported(res.imported.length, res.skipped_count)
+      onImported(res.imported.length, res.skipped_count, res.pdfs_fetched ?? 0)
       setIdInput('')
       setRawText('')
       resetAndClose()
@@ -321,23 +371,63 @@ export function ImportModal({
           <div className="field">
             <label>Paste one or more DOIs, PMIDs, or arXiv IDs (one per line)</label>
             <textarea
-              rows={4}
-              placeholder={'10.12688/f1000research.29032.2\narXiv:1706.03762\nPMID:34035898'}
+              rows={3}
+              placeholder={'10.1038/s41467-025-63406-1\narXiv:1706.03762\nPMID:34035898'}
               value={idInput}
               onChange={(e) => setIdInput(e.target.value)}
               autoFocus
             />
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={loading || !idInput.trim()}
-            onClick={() => void handleResolveIds()}
-            style={{ marginBottom: 14 }}
-          >
-            {loading ? <Loader2 size={14} /> : <Sparkles size={14} />}
-            Fetch Metadata
-          </button>
+
+          <div className="field-grid" style={{ marginBottom: 10 }}>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>Areas (comma-separated)</label>
+              <input placeholder="e.g. phosphate starvation, gwas" value={areaInput} onChange={(e) => setAreaInput(e.target.value)} />
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>Tags (comma-separated)</label>
+              <input placeholder="e.g. SlSPX5, SPX" value={tagInput} onChange={(e) => setTagInput(e.target.value)} />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={fetchOaPdf}
+                onChange={(e) => setFetchOaPdf(e.target.checked)}
+              />
+              Automatically download &amp; validate Open-Access PDF when available
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={skipDuplicates}
+                onChange={(e) => setSkipDuplicates(e.target.checked)}
+              />
+              Skip items already in library (matching DOI, PMID, or arXiv ID)
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={loading || !idInput.trim()}
+              onClick={() => void handleQuickAddIds()}
+            >
+              {loading ? <Loader2 size={14} /> : <Sparkles size={14} />}
+              {loading ? 'Importing & Fetching PDF...' : 'Add & Fetch PDF'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={loading || !idInput.trim()}
+              onClick={() => void handleResolveIds()}
+            >
+              Preview First
+            </button>
+          </div>
         </div>
       )}
 
@@ -477,14 +567,24 @@ export function ImportModal({
             </div>
           </div>
 
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, marginBottom: 10 }}>
-            <input
-              type="checkbox"
-              checked={skipDuplicates}
-              onChange={(e) => setSkipDuplicates(e.target.checked)}
-            />
-            Skip items already in library (matching DOI, PMID, or arXiv ID)
-          </label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={fetchOaPdf}
+                onChange={(e) => setFetchOaPdf(e.target.checked)}
+              />
+              Automatically download &amp; validate Open-Access PDF when available
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={skipDuplicates}
+                onChange={(e) => setSkipDuplicates(e.target.checked)}
+              />
+              Skip items already in library (matching DOI, PMID, or arXiv ID)
+            </label>
+          </div>
 
           <div style={{ maxHeight: 220, overflowY: 'auto' }}>
             {previews.map((p, idx) => {
@@ -511,7 +611,11 @@ export function ImportModal({
                         {rec.journal ? ` · ${rec.journal}` : ''}
                       </div>
                     </div>
-                  ) : null}
+                  ) : (
+                    <div style={{ color: 'var(--danger)', fontSize: 12 }}>
+                      Unexpected response format — please restart <code>make serve</code> so the backend matches the updated UI.
+                    </div>
+                  )}
                 </div>
               )
             })}

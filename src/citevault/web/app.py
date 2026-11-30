@@ -167,6 +167,7 @@ class ImportCommitIn(BaseModel):
     tags: list[str] = Field(default_factory=list)
     areas: list[str] = Field(default_factory=list)
     skip_duplicates: bool = True
+    fetch_oa_pdf: bool = True
 
 
 class ExportIn(BaseModel):
@@ -646,33 +647,42 @@ async def import_parse_file(file: UploadFile = File(...)) -> dict[str, Any]:
 
 
 @app.post("/api/import/commit")
-def import_commit(req: ImportCommitIn) -> dict[str, Any]:
-    _cfg, store, _blobs, index = _get_ctx()
+async def import_commit(req: ImportCommitIn) -> dict[str, Any]:
+    cfg, store, blobs, index = _get_ctx()
     existing_keys = set(store.list_keys())
     imported: list[dict[str, Any]] = []
     skipped = 0
+    pdfs_fetched = 0
 
-    for raw in req.records:
-        rec = PaperRecord.model_validate(raw)
-        if req.skip_duplicates and _find_duplicate(store, rec) is not None:
-            skipped += 1
-            continue
-        if rec.cite_key in existing_keys:
-            rec.cite_key = generate_cite_key(
-                rec.authors, rec.year, rec.title, existing_keys=existing_keys, preferred=rec.cite_key
-            )
-        existing_keys.add(rec.cite_key)
-        if req.tags:
-            rec.tags = list(dict.fromkeys([*rec.tags, *[t.strip() for t in req.tags if t.strip()]]))
-        if req.areas:
-            rec.custom.areas = list(
-                dict.fromkeys([*rec.custom.areas, *[a.strip() for a in req.areas if a.strip()]])
-            )
-        store.save(rec)
-        index.upsert(rec, store.read_note(rec.cite_key))
-        imported.append(_serialize_record(rec, store))
+    async with PoliteHttpClient(cfg) as client:
+        for raw in req.records:
+            rec = PaperRecord.model_validate(raw)
+            if req.skip_duplicates and _find_duplicate(store, rec) is not None:
+                skipped += 1
+                continue
+            if rec.cite_key in existing_keys:
+                rec.cite_key = generate_cite_key(
+                    rec.authors, rec.year, rec.title, existing_keys=existing_keys, preferred=rec.cite_key
+                )
+            existing_keys.add(rec.cite_key)
+            if req.tags:
+                rec.tags = list(dict.fromkeys([*rec.tags, *[t.strip() for t in req.tags if t.strip()]]))
+            if req.areas:
+                rec.custom.areas = list(
+                    dict.fromkeys([*rec.custom.areas, *[a.strip() for a in req.areas if a.strip()]])
+                )
+            if req.fetch_oa_pdf and (rec.doi or rec.arxiv_id) and not rec.files:
+                try:
+                    outcome = await resolve_and_fetch_oa(rec, client, cfg, blobs, download=True)
+                    if outcome.status == "retrieved-pdf":
+                        pdfs_fetched += 1
+                except Exception:
+                    pass
+            store.save(rec)
+            index.upsert(rec, store.read_note(rec.cite_key))
+            imported.append(_serialize_record(rec, store))
 
-    return {"imported": imported, "skipped_count": skipped}
+    return {"imported": imported, "skipped_count": skipped, "pdfs_fetched": pdfs_fetched}
 
 
 @app.post("/api/import/pdf", status_code=201)

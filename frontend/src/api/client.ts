@@ -142,6 +142,7 @@ export const api = {
     tags?: string[]
     areas?: string[]
     skip_duplicates?: boolean
+    fetch_oa_pdf?: boolean
   }): Promise<ImportCommitResponse> {
     return request<ImportCommitResponse>('/api/import/commit', {
       method: 'POST',

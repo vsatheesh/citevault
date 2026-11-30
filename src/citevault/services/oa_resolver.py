@@ -213,21 +213,19 @@ async def resolve_and_fetch_oa(
     download: bool = True,
     allow_single_page: bool = False,
 ) -> OaResolutionOutcome:
-    """Resolve OA copies, validate downloaded PDFs, store by SHA-256, and update record.access."""
-    candidates = await discover_oa_candidates(record, client, cfg)
+    """Resolve OA copies lazily (short-circuiting on first validated PDF), store by SHA-256, and update record.access."""
     now = today_iso()
-
-    if not candidates:
-        record.access.status = "no-open-copy-found"
-        record.access.checked_at = now
-        record.access.notes = "Checked Unpaywall, Europe PMC, OpenAlex, Semantic Scholar, Crossref, PMC."
-        return OaResolutionOutcome(status="no-open-copy-found", notes=record.access.notes)
-
     best_free_link: OaCandidate | None = None
     rejection_notes: list[str] = []
 
-    if download:
-        for cand in candidates:
+    async def _try_candidates(cands: list[OaCandidate]) -> OaResolutionOutcome | None:
+        nonlocal best_free_link
+        for cand in cands:
+            if not download:
+                if best_free_link is None:
+                    best_free_link = cand
+                continue
+
             if cand.pdf_url:
                 try:
                     r = await client.get(cand.pdf_url, use_cache=False)
@@ -322,14 +320,53 @@ async def resolve_and_fetch_oa(
                     best_free_link = cand
             elif cand.landing_url and best_free_link is None:
                 best_free_link = cand
+        return None
 
-    chosen = best_free_link or candidates[0]
-    chosen_url = chosen.pdf_url or chosen.landing_url or chosen.text_url
+    # 1. Direct arXiv PDF if known
+    if record.arxiv_id:
+        hit = await _try_candidates(
+            [
+                OaCandidate(
+                    source="arxiv",
+                    doi_used=record.doi or f"arXiv:{record.arxiv_id}",
+                    pdf_url=f"https://arxiv.org/pdf/{record.arxiv_id}.pdf",
+                    landing_url=f"https://arxiv.org/abs/{record.arxiv_id}",
+                )
+            ]
+        )
+        if hit is not None:
+            return hit
+
+    # 2. Query OA resolvers lazily in fastest/most-reliable order across primary & version DOIs
+    for doi in record.all_dois():
+        for fn in (
+            lambda d=doi: _query_unpaywall(d, client, cfg.contact_email),
+            lambda d=doi: _query_openalex(d, client),
+            lambda d=doi: _query_europe_pmc(d, client),
+            lambda d=doi: _query_crossref_oa(d, client),
+            lambda d=doi: _query_semantic_scholar(d, client, cfg.semantic_scholar_api_key),
+        ):
+            try:
+                found = await fn()
+            except Exception:
+                continue
+            if found:
+                hit = await _try_candidates(found)
+                if hit is not None:
+                    return hit
+
+    if best_free_link is None:
+        record.access.status = "no-open-copy-found"
+        record.access.checked_at = now
+        record.access.notes = "Checked Unpaywall, OpenAlex, Europe PMC, Crossref, Semantic Scholar, PMC."
+        return OaResolutionOutcome(status="no-open-copy-found", notes=record.access.notes)
+
+    chosen_url = best_free_link.pdf_url or best_free_link.landing_url or best_free_link.text_url
     record.access.status = "free-not-downloaded"
     record.access.checked_at = now
-    record.access.source = chosen.source
+    record.access.source = best_free_link.source
     record.access.oa_url = chosen_url
-    record.access.license = chosen.license
+    record.access.license = best_free_link.license
     record.access.notes = (
         "; ".join(rejection_notes)
         if rejection_notes
@@ -337,8 +374,8 @@ async def resolve_and_fetch_oa(
     )
     return OaResolutionOutcome(
         status="free-not-downloaded",
-        source=chosen.source,
+        source=best_free_link.source,
         oa_url=chosen_url,
-        license=chosen.license,
+        license=best_free_link.license,
         notes=record.access.notes,
     )

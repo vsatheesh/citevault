@@ -164,6 +164,7 @@ export interface ImportResolveResponse {
 export interface ImportCommitResponse {
   imported: ReferenceItem[]
   skipped_count: number
+  pdfs_fetched?: number
 }
 
 export interface CompareResponse {

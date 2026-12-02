@@ -40,8 +40,14 @@ class LintReport:
         return self.error_count == 0
 
 
+def _is_user_locked(record: PaperRecord, field_name: str) -> bool:
+    prov = record.provenance.get(field_name)
+    return prov is not None and prov.source == "user"
+
+
 async def verify_record(record: PaperRecord, client: PoliteHttpClient) -> list[str]:
-    """Verify a record's DOI against Crossref, updating version/preprint links and retraction status."""
+    """Verify a record's DOI against Crossref, updating version/preprint links, retractions,
+    and filling missing bibliographic fields without ever overwriting `source: user` edits."""
     notes: list[str] = []
     doi = normalize_doi(record.doi)
     if not doi:
@@ -56,6 +62,22 @@ async def verify_record(record: PaperRecord, client: PoliteHttpClient) -> list[s
 
     record.quality.doi_verified = True
     record.quality.doi_verified_at = today_iso()
+
+    # Backfill missing bibliographic fields from Crossref, strictly respecting `source: user` locks
+    cr_map = {
+        "journal": (msg.get("container-title") or [None])[0],
+        "volume": msg.get("volume"),
+        "issue": msg.get("issue"),
+        "pages": msg.get("page"),
+        "publisher": msg.get("publisher"),
+    }
+    filled: list[str] = []
+    for fname, val in cr_map.items():
+        if val and not getattr(record, fname) and not _is_user_locked(record, fname):
+            setattr(record, fname, str(val))
+            filled.append(fname)
+    if filled:
+        record.set_provenance(filled, "crossref")
 
     version_dois, preprint_doi, published_doi = extract_crossref_relations(msg)
     for vd in version_dois:
@@ -73,7 +95,8 @@ async def verify_record(record: PaperRecord, client: PoliteHttpClient) -> list[s
     if status != "none":
         notes.append(f"Quality alert: {status} (notice DOI: {notice_doi or 'unknown'})")
     else:
-        notes.append(f"DOI '{doi}' verified OK.")
+        suffix = f" (filled: {', '.join(filled)})" if filled else ""
+        notes.append(f"DOI '{doi}' verified OK{suffix}.")
     return notes
 
 
@@ -202,6 +225,46 @@ async def lint_library(
                         code="UNVERIFIED_FIELD",
                         cite_key=rec.cite_key,
                         message=f"Field '{fname}' (source={ventry.source}) is not checked against the abstract",
+                    )
+                )
+
+        # 4. Citation-hygiene checks (common Crossref / Mendeley / Zotero mistakes)
+        alpha_chars = [c for c in rec.title if c.isalpha()]
+        if len(alpha_chars) >= 12 and all(c.isupper() for c in alpha_chars):
+            report.issues.append(
+                LintIssue(
+                    severity="warning",
+                    code="ALL_CAPS_TITLE",
+                    cite_key=rec.cite_key,
+                    message="Title is ALL CAPS; convert to sentence case before citing",
+                )
+            )
+
+        if not rec.authors:
+            report.issues.append(
+                LintIssue(
+                    severity="warning",
+                    code="MISSING_AUTHORS",
+                    cite_key=rec.cite_key,
+                    message="Paper has no authors listed",
+                )
+            )
+
+        if rec.item_type == "article-journal":
+            missing: list[str] = []
+            if not rec.year:
+                missing.append("year")
+            if not rec.journal:
+                missing.append("journal")
+            if not rec.volume and not rec.pages:
+                missing.append("volume/pages")
+            if missing:
+                report.issues.append(
+                    LintIssue(
+                        severity="warning",
+                        code="MISSING_BIBLIO_FIELDS",
+                        cite_key=rec.cite_key,
+                        message=f"Journal article is missing: {', '.join(missing)}",
                     )
                 )
 

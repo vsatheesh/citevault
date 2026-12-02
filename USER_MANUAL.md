@@ -275,12 +275,5 @@ citevault compare --area workflow-management --format md --out comparison.md
 - **DOI / PMID / arXiv lookup fails**: Verify your internet connection; external APIs (Crossref, OpenAlex, PubMed, arXiv) are only contacted during identifier lookup or PDF DOI enrichment. Everything else works 100% offline.
 - **Running the test suites**:
   ```bash
-  # CLI & Python library tests
-  .venv/bin/pytest -v
-
-  # Web app backend tests
-  cd backend && .venv/bin/pytest -v
-
-  # Web app frontend tests & typecheck
-  cd frontend && npm run test -- --run && npx tsc --noEmit
+  make test
   ```

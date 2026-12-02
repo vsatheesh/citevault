@@ -15,6 +15,26 @@ class PdfValidationConfig:
 
 
 @dataclass
+class CompareColumn:
+    key: str
+    label: str
+
+
+DEFAULT_COMPARE_COLUMNS: list[CompareColumn] = [
+    CompareColumn("cite_key", "Cite Key"),
+    CompareColumn("year", "Year"),
+    CompareColumn("label", "Label"),
+    CompareColumn("language_or_workflow", "Language / Workflow"),
+    CompareColumn("plant_support", "Plant Support"),
+    CompareColumn("data_type", "Input / Data Types"),
+    CompareColumn("containers", "Containers"),
+    CompareColumn("models", "Models"),
+    CompareColumn("access", "Access"),
+    CompareColumn("verified", "Abstract Checked"),
+]
+
+
+@dataclass
 class CiteVaultConfig:
     library_path: Path
     contact_email: str | None = None
@@ -22,6 +42,9 @@ class CiteVaultConfig:
     filename_template: str = "{year}_{author}_{topic}"
     cache_ttl_days: int = 7
     pdf_validation: PdfValidationConfig = field(default_factory=PdfValidationConfig)
+    compare_columns: list[CompareColumn] = field(
+        default_factory=lambda: list(DEFAULT_COMPARE_COLUMNS)
+    )
 
     @property
     def records_dir(self) -> Path:
@@ -98,6 +121,18 @@ def load_config(library_path: Path | str | None = None) -> CiteVaultConfig:
         or None
     )
 
+    raw_cols = (lib_cfg.get("compare") or {}).get("columns") or (
+        global_cfg.get("compare") or {}
+    ).get("columns")
+    if isinstance(raw_cols, list) and raw_cols:
+        compare_columns = [
+            CompareColumn(key=str(c["key"]), label=str(c.get("label") or c["key"]))
+            for c in raw_cols
+            if isinstance(c, dict) and c.get("key")
+        ]
+    else:
+        compare_columns = list(DEFAULT_COMPARE_COLUMNS)
+
     return CiteVaultConfig(
         library_path=lib_root,
         contact_email=contact_email,
@@ -109,4 +144,5 @@ def load_config(library_path: Path | str | None = None) -> CiteVaultConfig:
             min_words=int(val_raw.get("min_words", 800)),
             min_title_match=float(val_raw.get("min_title_match", 0.45)),
         ),
+        compare_columns=compare_columns,
     )

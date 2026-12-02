@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from citevault.config import CompareColumn, DEFAULT_COMPARE_COLUMNS
 from citevault.models import Author, PaperRecord
 
 CSL_TO_BIBTEX: dict[str, str] = {
@@ -164,62 +165,97 @@ def export_csl_json(records: list[PaperRecord]) -> str:
     return json.dumps([record_to_csl(r) for r in records], indent=2, ensure_ascii=False) + "\n"
 
 
-COMPARE_COLUMNS = [
-    ("cite_key", "Cite Key"),
-    ("year", "Year"),
-    ("label", "Label"),
-    ("language_or_workflow", "Language / Workflow"),
-    ("plant_support", "Plant Support"),
-    ("data_type", "Input / Data Types"),
-    ("containers", "Containers"),
-    ("models", "Models"),
-    ("access", "Access"),
-    ("verified", "Abstract Checked"),
+COMPARE_COLUMNS: list[tuple[str, str]] = [
+    (c.key, c.label) for c in DEFAULT_COMPARE_COLUMNS
 ]
 
 
-def build_comparison_rows(records: list[PaperRecord]) -> list[dict[str, str]]:
+def _format_cell(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return "yes" if val else "no"
+    if isinstance(val, list):
+        return ", ".join(str(x) for x in val)
+    return str(val)
+
+
+def _extract_compare_value(rec: PaperRecord, key: str) -> str:
+    if key == "verified":
+        ver_vals = list(rec.verification.values())
+        if not ver_vals:
+            return "—"
+        return "yes" if all(v.checked_against_abstract for v in ver_vals) else "NO"
+    if key == "access":
+        return rec.access.status
+    if key == "authors":
+        return "; ".join(a.display_name() for a in rec.authors)
+
+    # Support dotted paths: custom.species, custom.extra.cenh3_modification, quality.retraction_status
+    if "." in key:
+        cur: Any = rec
+        for part in key.split("."):
+            if isinstance(cur, dict):
+                cur = cur.get(part)
+            else:
+                cur = getattr(cur, part, None)
+            if cur is None:
+                return ""
+        return _format_cell(cur)
+
+    # Shorthand keys: check top-level record, then custom fields, then custom.extra
+    if hasattr(rec, key):
+        return _format_cell(getattr(rec, key))
+    if hasattr(rec.custom, key):
+        return _format_cell(getattr(rec.custom, key))
+    if key in rec.custom.extra:
+        return _format_cell(rec.custom.extra[key])
+    return ""
+
+
+def _resolve_columns(columns: list[CompareColumn] | None) -> list[tuple[str, str]]:
+    if not columns:
+        return COMPARE_COLUMNS
+    return [(c.key, c.label) for c in columns]
+
+
+def build_comparison_rows(
+    records: list[PaperRecord],
+    columns: list[CompareColumn] | None = None,
+) -> list[dict[str, str]]:
+    cols = _resolve_columns(columns)
     rows: list[dict[str, str]] = []
     for r in records:
-        ver_vals = list(r.verification.values())
-        if not ver_vals:
-            verified = "—"
-        elif all(v.checked_against_abstract for v in ver_vals):
-            verified = "yes"
-        else:
-            verified = "NO"
-        rows.append(
-            {
-                "cite_key": r.cite_key,
-                "year": str(r.year or ""),
-                "label": r.custom.label or "",
-                "language_or_workflow": r.custom.language_or_workflow or "",
-                "plant_support": r.custom.plant_support or "",
-                "data_type": ", ".join(r.custom.data_type),
-                "containers": ", ".join(r.custom.containers),
-                "models": ", ".join(r.custom.models),
-                "access": r.access.status,
-                "verified": verified,
-            }
-        )
+        row = {k: _extract_compare_value(r, k) for k, _ in cols}
+        if "cite_key" not in row:
+            row["cite_key"] = r.cite_key
+        rows.append(row)
     return rows
 
 
-def export_comparison_markdown(records: list[PaperRecord]) -> str:
-    rows = build_comparison_rows(records)
-    header = "| " + " | ".join(label for _, label in COMPARE_COLUMNS) + " |"
-    sep = "| " + " | ".join("---" for _ in COMPARE_COLUMNS) + " |"
+def export_comparison_markdown(
+    records: list[PaperRecord],
+    columns: list[CompareColumn] | None = None,
+) -> str:
+    cols = _resolve_columns(columns)
+    rows = build_comparison_rows(records, columns=columns)
+    header = "| " + " | ".join(label for _, label in cols) + " |"
+    sep = "| " + " | ".join("---" for _ in cols) + " |"
     lines = [header, sep]
     for row in rows:
-        vals = [row[k].replace("|", "\\|") for k, _ in COMPARE_COLUMNS]
+        vals = [row.get(k, "").replace("|", "\\|") for k, _ in cols]
         lines.append("| " + " | ".join(vals) + " |")
     return "\n".join(lines) + "\n"
 
 
-def export_comparison_csv(records: list[PaperRecord]) -> str:
-    rows = build_comparison_rows(records)
+def export_comparison_csv(
+    records: list[PaperRecord],
+    columns: list[CompareColumn] | None = None,
+) -> str:
+    cols = _resolve_columns(columns)
+    rows = build_comparison_rows(records, columns=columns)
     buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=[k for k, _ in COMPARE_COLUMNS])
+    writer = csv.DictWriter(buf, fieldnames=[k for k, _ in cols], extrasaction="ignore")
     writer.writeheader()
     writer.writerows(rows)
     return buf.getvalue()

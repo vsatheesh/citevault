@@ -18,6 +18,17 @@ cache_ttl_days = 7
 min_pages = 2
 min_words = 800
 min_title_match = 0.45
+
+# Optional: customize comparison table columns for your domain (e.g., biology or pipelines):
+# [[compare.columns]]
+# key = "cite_key"
+# label = "Cite Key"
+# [[compare.columns]]
+# key = "custom.species"
+# label = "Species"
+# [[compare.columns]]
+# key = "custom.extra.cenh3_modification"
+# label = "CENH3 Modification"
 """
 
 DEFAULT_LIBRARY_GITIGNORE = """# Binary PDFs (sync with Syncthing / rclone, never commit to git)

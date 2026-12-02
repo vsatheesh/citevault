@@ -1,5 +1,6 @@
 import { Check, Copy, Download } from 'lucide-react'
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 
 import { api } from '../api/client'
 import type { ReferenceItem } from '../types/reference'
@@ -18,6 +19,26 @@ export function ComparisonTable({
   onToast,
 }: ComparisonTableProps) {
   const [copied, setCopied] = useState(false)
+
+  const compareQuery = useQuery({
+    queryKey: ['compare-schema', items.map((i) => i.cite_key).join(',')],
+    queryFn: () => api.getCompare(),
+  })
+
+  const visibleSet = new Set(items.map((i) => i.cite_key))
+  const columns = compareQuery.data?.columns ?? [
+    { key: 'cite_key', label: 'Cite Key' },
+    { key: 'year', label: 'Year' },
+    { key: 'label', label: 'Label' },
+    { key: 'language_or_workflow', label: 'Language / Workflow' },
+    { key: 'plant_support', label: 'Plant Support' },
+    { key: 'data_type', label: 'Input / Data Types' },
+    { key: 'containers', label: 'Containers' },
+    { key: 'models', label: 'Models' },
+    { key: 'access', label: 'Access' },
+    { key: 'verified', label: 'Abstract Checked' },
+  ]
+  const rows = (compareQuery.data?.rows ?? []).filter((r) => visibleSet.has(r.cite_key))
 
   const handleCopyMarkdown = async () => {
     const md = await api.exportText({
@@ -59,7 +80,8 @@ export function ComparisonTable({
         }}
       >
         <span style={{ color: 'var(--text-muted)' }}>
-          Built deterministically from each paper&apos;s <code>custom:</code> YAML fields. Click any row to edit in the Inspector.
+          Built deterministically from <code>custom:</code> YAML fields (columns customizable in{' '}
+          <code>citevault.toml</code>). Click any row to edit.
         </span>
         <div style={{ display: 'flex', gap: 6 }}>
           <button
@@ -90,54 +112,49 @@ export function ComparisonTable({
           <table className="compare-table">
             <thead>
               <tr>
-                <th>Cite Key</th>
-                <th>Year</th>
-                <th>Label</th>
-                <th>Language / Workflow</th>
-                <th>Plant Support</th>
-                <th>Data Types</th>
-                <th>Containers</th>
-                <th>Models</th>
-                <th>Access</th>
-                <th>Abstract Checked</th>
+                {columns.map((c) => (
+                  <th key={c.key}>{c.label}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {items.map((r) => {
-                const verEntries = Object.values(r.verification || {})
-                const verState =
-                  verEntries.length === 0
-                    ? 'none'
-                    : verEntries.every((v) => v.checked_against_abstract)
-                      ? 'yes'
-                      : 'no'
-                return (
-                  <tr
-                    key={r.cite_key}
-                    className={r.cite_key === selectedKey ? 'selected' : ''}
-                    onClick={() => onSelectKey(r.cite_key)}
-                  >
-                    <td>
-                      <strong>{r.cite_key}</strong>
-                    </td>
-                    <td>{r.year ?? ''}</td>
-                    <td>{r.custom.label ?? ''}</td>
-                    <td>{r.custom.language_or_workflow ?? ''}</td>
-                    <td>{r.custom.plant_support ?? ''}</td>
-                    <td>{r.custom.data_type.join(', ')}</td>
-                    <td>{r.custom.containers.join(', ')}</td>
-                    <td>{r.custom.models.join(', ')}</td>
-                    <td>
-                      <span className="badge">{r.access.status}</span>
-                    </td>
-                    <td>
-                      {verState === 'yes' && <span className="badge badge-read">Checked</span>}
-                      {verState === 'no' && <span className="badge badge-dup">Unverified</span>}
-                      {verState === 'none' && <span style={{ color: 'var(--text-faint)' }}>—</span>}
-                    </td>
-                  </tr>
-                )
-              })}
+              {rows.map((row) => (
+                <tr
+                  key={row.cite_key}
+                  className={row.cite_key === selectedKey ? 'selected' : ''}
+                  onClick={() => onSelectKey(row.cite_key)}
+                >
+                  {columns.map((c) => {
+                    const val = row[c.key] ?? ''
+                    if (c.key === 'cite_key') {
+                      return (
+                        <td key={c.key}>
+                          <strong>{val}</strong>
+                        </td>
+                      )
+                    }
+                    if (c.key === 'access' && val) {
+                      return (
+                        <td key={c.key}>
+                          <span className="badge">{val}</span>
+                        </td>
+                      )
+                    }
+                    if (c.key === 'verified') {
+                      return (
+                        <td key={c.key}>
+                          {val === 'yes' && <span className="badge badge-read">Checked</span>}
+                          {val === 'NO' && <span className="badge badge-dup">Unverified</span>}
+                          {val !== 'yes' && val !== 'NO' && (
+                            <span style={{ color: 'var(--text-faint)' }}>—</span>
+                          )}
+                        </td>
+                      )
+                    }
+                    return <td key={c.key}>{val}</td>
+                  })}
+                </tr>
+              ))}
             </tbody>
           </table>
         )}

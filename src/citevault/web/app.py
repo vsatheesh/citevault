@@ -548,12 +548,13 @@ def get_compare(
     area: str | None = Query(default=None),
     label: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    _cfg, store, _blobs, index = _get_ctx()
+    cfg, store, _blobs, index = _get_ctx()
     records = index.search(store, area=area, label=label)
+    cols = cfg.compare_columns
     return {
-        "columns": [{"key": k, "label": lbl} for k, lbl in COMPARE_COLUMNS],
-        "rows": build_comparison_rows(records),
-        "markdown": export_comparison_markdown(records),
+        "columns": [{"key": c.key, "label": c.label} for c in cols],
+        "rows": build_comparison_rows(records, columns=cols),
+        "markdown": export_comparison_markdown(records, columns=cols),
     }
 
 
@@ -752,7 +753,7 @@ async def import_pdf(
 
 @app.post("/api/export")
 def export_endpoint(req: ExportIn) -> Response:
-    _cfg, store, _blobs, index = _get_ctx()
+    cfg, store, _blobs, index = _get_ctx()
     if req.cite_keys:
         records = [r for ck in req.cite_keys if (r := store.load(ck)) is not None]
     else:
@@ -763,9 +764,17 @@ def export_endpoint(req: ExportIn) -> Response:
     elif req.format == "ris":
         body, media, fname = export_ris(records), "application/x-research-info-systems; charset=utf-8", "citevault.ris"
     elif req.format == "compare-md":
-        body, media, fname = export_comparison_markdown(records), "text/markdown; charset=utf-8", "comparison.md"
+        body, media, fname = (
+            export_comparison_markdown(records, columns=cfg.compare_columns),
+            "text/markdown; charset=utf-8",
+            "comparison.md",
+        )
     elif req.format == "compare-csv":
-        body, media, fname = export_comparison_csv(records), "text/csv; charset=utf-8", "comparison.csv"
+        body, media, fname = (
+            export_comparison_csv(records, columns=cfg.compare_columns),
+            "text/csv; charset=utf-8",
+            "comparison.csv",
+        )
     else:
         body, media, fname = export_csl_json(records), "application/json; charset=utf-8", "citevault.json"
 

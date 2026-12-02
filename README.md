@@ -73,10 +73,6 @@ Running `citevault compare --format md` (or `csv` / `table`) deterministically b
 
 ### Run Tests
 ```bash
-# CLI & Python library tests
-.venv/bin/pytest -v
-
-# Web app backend & frontend tests
-cd backend && .venv/bin/pytest -v
-cd ../frontend && npm run test -- --run && npx tsc --noEmit
+# Run all Python + frontend tests and TypeScript check
+make test
 ```

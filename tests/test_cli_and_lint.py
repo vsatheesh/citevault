@@ -113,3 +113,90 @@ def test_lint_ci_fails_on_retracted_duplicate_and_strict_unverified(
     assert "DUPLICATE_DOI" in res.output
     assert "RETRACTED_PAPER" in res.output
     assert "UNVERIFIED_FIELD" in res.output
+
+
+def test_configurable_compare_columns_and_citation_hygiene(
+    temp_lib: CiteVaultConfig,
+) -> None:
+    # Configure biology-specific comparison columns in citevault.toml
+    toml_path = temp_lib.library_path / "citevault.toml"
+    toml_path.write_text(
+        toml_path.read_text(encoding="utf-8")
+        + """
+[[compare.columns]]
+key = "cite_key"
+label = "Cite Key"
+
+[[compare.columns]]
+key = "custom.species"
+label = "Species"
+
+[[compare.columns]]
+key = "custom.extra.cenh3_modification"
+label = "CENH3 Modification"
+
+[[compare.columns]]
+key = "custom.extra.hir_percent"
+label = "Haploid Induction Rate"
+""",
+        encoding="utf-8",
+    )
+
+    store = YamlStore(temp_lib)
+    rec = PaperRecord(
+        cite_key="ravi2010haploid",
+        title="HAPLOID PLANTS PRODUCED BY CENTROMERE-MEDIATED GENOME ELIMINATION",
+        authors=[],
+        year=2010,
+        doi="10.1038/nature08842",
+        custom=CustomFields(
+            species=["Arabidopsis thaliana"],
+            extra={
+                "cenh3_modification": "GFP-tailswap",
+                "hir_percent": "25-45%",
+            },
+        ),
+    )
+    # Mark journal as user-locked empty/custom to test protection during verify
+    rec.set_provenance(["journal"], "user")
+    store.save(rec)
+
+    # 1. Custom compare columns render in Markdown
+    cmp_res = runner.invoke(app, ["compare", "--format", "md", "--lib", str(temp_lib.library_path)])
+    assert cmp_res.exit_code == 0, cmp_res.output
+    assert "| Cite Key | Species | CENH3 Modification | Haploid Induction Rate |" in cmp_res.output
+    assert "| ravi2010haploid | Arabidopsis thaliana | GFP-tailswap | 25-45% |" in cmp_res.output
+
+    # 2. Citation-hygiene warnings catch ALL_CAPS_TITLE, MISSING_AUTHORS, MISSING_BIBLIO_FIELDS
+    lint_res = runner.invoke(
+        app, ["lint", "--offline", "--format", "json", "--lib", str(temp_lib.library_path)]
+    )
+    assert lint_res.exit_code == 0
+    assert "ALL_CAPS_TITLE" in lint_res.output
+    assert "MISSING_AUTHORS" in lint_res.output
+    assert "MISSING_BIBLIO_FIELDS" in lint_res.output
+
+    # 3. Verify respects `source: user` lock on `journal`, while backfilling unlocked `volume` & `pages`
+    with respx.mock() as mock:
+        mock.get("https://api.crossref.org/works/10.1038/nature08842").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "DOI": "10.1038/nature08842",
+                        "title": ["Haploid plants produced by centromere-mediated genome elimination"],
+                        "container-title": ["Nature"],
+                        "volume": "464",
+                        "page": "615-618",
+                    }
+                },
+            )
+        )
+        ver_res = runner.invoke(app, ["verify", "ravi2010haploid", "--lib", str(temp_lib.library_path)])
+    assert ver_res.exit_code == 0, ver_res.output
+    updated = store.load("ravi2010haploid")
+    assert updated is not None
+    assert updated.journal is None  # Protected by source: user
+    assert updated.volume == "464"  # Backfilled from Crossref
+    assert updated.pages == "615-618"
+    assert updated.provenance["volume"].source == "crossref"

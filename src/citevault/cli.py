@@ -395,31 +395,32 @@ def compare(
     out: Optional[Path] = typer.Option(None, "--out", "-o"),
     lib: Optional[Path] = typer.Option(None, "--lib"),
 ) -> None:
-    """Build a structured comparison table from typed custom fields."""
-    _cfg, store, _blobs, index = _ctx(lib)
+    """Build a structured comparison table from typed custom fields (configurable in citevault.toml)."""
+    cfg, store, _blobs, index = _ctx(lib)
     records = index.search(store, area=area, label=label)
+    cols = cfg.compare_columns
 
     if fmt == "md":
-        text = export_comparison_markdown(records)
+        text = export_comparison_markdown(records, columns=cols)
         if out:
             out.write_text(text, encoding="utf-8")
             console.print(f"[green]Wrote[/green] {out}")
         else:
             typer.echo(text, nl=False)
     elif fmt == "csv":
-        text = export_comparison_csv(records)
+        text = export_comparison_csv(records, columns=cols)
         if out:
             out.write_text(text, encoding="utf-8")
             console.print(f"[green]Wrote[/green] {out}")
         else:
             typer.echo(text, nl=False)
     else:
-        rows = build_comparison_rows(records)
+        rows = build_comparison_rows(records, columns=cols)
         table = Table(title=f"Comparison Table ({len(rows)} papers)")
-        for _, col_label in COMPARE_COLUMNS:
-            table.add_column(col_label)
+        for col in cols:
+            table.add_column(col.label)
         for row in rows:
-            table.add_row(*[row[k] for k, _ in COMPARE_COLUMNS])
+            table.add_row(*[row.get(col.key, "") for col in cols])
         console.print(table)
 
 

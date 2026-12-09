@@ -491,15 +491,28 @@ def ui(
     lib: Optional[Path] = typer.Option(None, "--lib", help="Path to CiteVault library"),
     host: str = typer.Option("127.0.0.1", "--host"),
     port: int = typer.Option(8420, "--port", "-p"),
+    open_browser: bool = typer.Option(False, "--open", help="Open CiteVault in your default browser"),
 ) -> None:
     """Launch the local CiteVault Web UI backed by this YAML + SHA-256 library."""
     import os
+    import threading
+    import time
+    import webbrowser
     import uvicorn
+
+    from citevault.launcher import find_free_port
 
     cfg = load_config(lib)
     if not (cfg.library_path / "records").is_dir():
         init_library(cfg.library_path)
     os.environ["CITEVAULT_LIB"] = str(cfg.library_path)
-    console.print(f"[green]Serving CiteVault Web UI[/green] at http://{host}:{port}")
+    chosen_port = find_free_port(host, start=port)
+    url = f"http://{host}:{chosen_port}"
+    console.print(f"[green]Serving CiteVault Web UI[/green] at {url}")
     console.print(f"  Library: {cfg.library_path}")
-    uvicorn.run("citevault.web.app:app", host=host, port=port)
+    if open_browser:
+        threading.Thread(
+            target=lambda: (time.sleep(0.9), webbrowser.open(url)),
+            daemon=True,
+        ).start()
+    uvicorn.run("citevault.web.app:app", host=host, port=chosen_port)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -52,15 +53,32 @@ from citevault.storage.index import SearchIndex
 from citevault.storage.yaml_store import YamlStore, init_library
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-FRONTEND_DIST_DIR = REPO_ROOT / "frontend" / "dist"
+
+
+def _resolve_frontend_dist() -> Path:
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "frontend_dist")
+    candidates.append(Path(__file__).resolve().parent / "static")
+    candidates.append(REPO_ROOT / "frontend" / "dist")
+    for c in candidates:
+        if (c / "index.html").is_file():
+            return c
+    return candidates[-1]
+
+
+FRONTEND_DIST_DIR = _resolve_frontend_dist()
 
 
 def _get_ctx() -> tuple[CiteVaultConfig, YamlStore, BlobStore, SearchIndex]:
     env_lib = os.environ.get("CITEVAULT_LIB")
     if env_lib:
         lib_path = Path(env_lib).expanduser().resolve()
+    elif getattr(sys, "frozen", False):
+        # Standalone Windows/desktop executable: store user library in ~/Documents/CiteVault
+        lib_path = Path.home() / "Documents" / "CiteVault"
     else:
-        # Default to ./library inside repo when running `make serve`, or current library
         cfg_probe = load_config()
         if (cfg_probe.library_path / "citevault.toml").is_file():
             lib_path = cfg_probe.library_path

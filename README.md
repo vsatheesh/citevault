@@ -24,7 +24,14 @@ See the full **[User Manual](USER_MANUAL.md)** for detailed instructions on inst
 
 ## Quick Start
 
-### Local Web App
+### Windows Installer (No Python or Node Required)
+1. Download **`CiteVault-Setup-<version>.exe`** from the GitHub **Releases** page (or the **Build Windows Installer** GitHub Actions artifact).
+2. Double-click to install (per-user install in `%LOCALAPPDATA%\CiteVault` — **no admin rights required**).
+3. Launch **CiteVault** from the Start Menu or Desktop shortcut; it starts locally, creates your portable library in `Documents\CiteVault`, and opens your browser automatically.
+   *(If Windows SmartScreen shows a warning because the installer is unsigned, click **More info → Run anyway**.)*
+4. PowerShell CLI users can alternatively run `powershell -ExecutionPolicy Bypass -File scripts/install.ps1`.
+
+### Local Web App (macOS / Linux / Dev)
 ```bash
 # Install backend and frontend dependencies
 make setup

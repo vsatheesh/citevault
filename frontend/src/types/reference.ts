@@ -165,6 +165,12 @@ export interface ImportCommitResponse {
   imported: ReferenceItem[]
   skipped_count: number
   pdfs_fetched?: number
+  warnings?: string[]
+}
+
+export interface PdfImportResponse extends ReferenceItem {
+  warnings?: string[]
+  used_stub_fallback?: boolean
 }
 
 export interface CompareResponse {

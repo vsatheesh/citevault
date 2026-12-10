@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -16,11 +15,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from citevault.config import CiteVaultConfig, load_config
+from citevault.config import CiteVaultConfig, load_config, resolve_app_library_path
 from citevault.models import (
     Author,
     CustomFields,
-    FileEntry,
     ItemType,
     PaperRecord,
     ReadingStatus,
@@ -29,7 +27,6 @@ from citevault.models import (
     normalize_arxiv_id,
     normalize_doi,
     normalize_pmid,
-    today_iso,
 )
 from citevault.services.exporters import (
     build_comparison_rows,
@@ -43,13 +40,13 @@ from citevault.services.exporters import (
 from citevault.services.http_client import PoliteHttpClient
 from citevault.services.importers import (
     PDF_PARSE_ERRORS,
+    attach_pdf_bytes,
     import_pdf_bytes,
     parse_bibtex_records,
     parse_ris_records,
 )
 from citevault.services.lint import lint_library, verify_record
 from citevault.services.oa_resolver import OA_REQUEST_ERRORS, resolve_and_fetch_oa
-from citevault.services.pdf_validator import validate_pdf_bytes
 from citevault.services.resolvers import resolve_identifier
 from citevault.storage.blob_store import BlobStore
 from citevault.storage.index import SearchIndex
@@ -79,18 +76,7 @@ FRONTEND_DIST_DIR = _resolve_frontend_dist()
 
 
 def _get_ctx() -> tuple[CiteVaultConfig, YamlStore, BlobStore, SearchIndex]:
-    env_lib = os.environ.get("CITEVAULT_LIB")
-    if env_lib:
-        lib_path = Path(env_lib).expanduser().resolve()
-    elif getattr(sys, "frozen", False):
-        # Standalone Windows/desktop executable: store user library in ~/Documents/CiteVault
-        lib_path = Path.home() / "Documents" / "CiteVault"
-    else:
-        cfg_probe = load_config()
-        if (cfg_probe.library_path / "citevault.toml").is_file():
-            lib_path = cfg_probe.library_path
-        else:
-            lib_path = REPO_ROOT / "library"
+    lib_path = resolve_app_library_path(repo_root=REPO_ROOT)
     if not (lib_path / "records").is_dir():
         init_library(lib_path)
     cfg = load_config(lib_path)
@@ -468,32 +454,21 @@ async def upload_attachment(
         raise HTTPException(status_code=404, detail="Reference not found")
 
     data = await file.read()
-    if not data or not data.lstrip().startswith(b"%PDF"):
-        raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF")
-
-    report = validate_pdf_bytes(data, rec.title, cfg.pdf_validation, allow_single_page=True)
-    if not report.valid and not skip_validation:
-        raise HTTPException(
-            status_code=422,
-            detail=f"PDF validation failed: {'; '.join(report.reasons)}",
+    try:
+        entry, _report, _created = attach_pdf_bytes(
+            rec,
+            data,
+            file.filename or f"{cite_key}.pdf",
+            cfg,
+            blobs,
+            allow_single_page=True,
+            skip_validation=skip_validation,
         )
+    except PDF_PARSE_ERRORS as exc:
+        msg = str(exc)
+        status = 422 if "validation failed" in msg.lower() else 400
+        raise HTTPException(status_code=status, detail=msg) from exc
 
-    digest, _path, _new = blobs.put_bytes(data, ext=".pdf")
-    entry = FileEntry(
-        sha256=digest,
-        original_name=file.filename or f"{cite_key}.pdf",
-        size_bytes=len(data),
-        pages=report.pages or None,
-        word_count=report.word_count or None,
-        title_match_score=report.title_match_score,
-        validated=report.valid,
-        added_at=today_iso(),
-    )
-    if not any(f.sha256 == digest for f in rec.files):
-        rec.files.append(entry)
-    rec.access.status = "retrieved-pdf"
-    rec.access.checked_at = today_iso()
-    rec.access.source = "user"
     store.save(rec)
     index.upsert(rec, store.read_note(cite_key))
     return entry.model_dump(mode="json")

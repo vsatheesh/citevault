@@ -457,6 +457,22 @@ export function InspectorPane({
               </div>
             )}
 
+            {reference.access.notes && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--surface-subtle)',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text-muted)',
+                  fontSize: 12,
+                  marginBottom: 12,
+                }}
+              >
+                <strong>Import / Access Note:</strong> {reference.access.notes}
+              </div>
+            )}
+
             <div className="field">
               <label>Title</label>
               <textarea rows={2} value={title} onChange={(e) => setTitle(e.target.value)} />

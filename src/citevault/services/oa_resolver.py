@@ -173,6 +173,19 @@ async def _query_crossref_oa(doi: str, client: PoliteHttpClient) -> list[OaCandi
     return out
 
 
+def _oa_source_queries(
+    doi: str, client: PoliteHttpClient, cfg: CiteVaultConfig
+) -> tuple[tuple[str, Any], ...]:
+    """Single ordered list of legitimate OA sources for a DOI."""
+    return (
+        ("unpaywall", lambda d=doi: _query_unpaywall(d, client, cfg.contact_email)),
+        ("openalex", lambda d=doi: _query_openalex(d, client)),
+        ("europepmc", lambda d=doi: _query_europe_pmc(d, client)),
+        ("crossref", lambda d=doi: _query_crossref_oa(d, client)),
+        ("semantic_scholar", lambda d=doi: _query_semantic_scholar(d, client, cfg.semantic_scholar_api_key)),
+    )
+
+
 async def discover_oa_candidates(
     record: PaperRecord,
     client: PoliteHttpClient,
@@ -194,13 +207,7 @@ async def discover_oa_candidates(
         )
 
     for doi in dois:
-        for name, fn in (
-            ("unpaywall", lambda d=doi: _query_unpaywall(d, client, cfg.contact_email)),
-            ("europepmc", lambda d=doi: _query_europe_pmc(d, client)),
-            ("openalex", lambda d=doi: _query_openalex(d, client)),
-            ("semantic_scholar", lambda d=doi: _query_semantic_scholar(d, client, cfg.semantic_scholar_api_key)),
-            ("crossref", lambda d=doi: _query_crossref_oa(d, client)),
-        ):
+        for name, fn in _oa_source_queries(doi, client, cfg):
             try:
                 found = await fn()
                 candidates.extend(found)
@@ -348,13 +355,7 @@ async def resolve_and_fetch_oa(
 
     # 2. Query OA resolvers lazily in fastest/most-reliable order across primary & version DOIs
     for doi in record.all_dois():
-        for name, fn in (
-            ("unpaywall", lambda d=doi: _query_unpaywall(d, client, cfg.contact_email)),
-            ("openalex", lambda d=doi: _query_openalex(d, client)),
-            ("europepmc", lambda d=doi: _query_europe_pmc(d, client)),
-            ("crossref", lambda d=doi: _query_crossref_oa(d, client)),
-            ("semantic_scholar", lambda d=doi: _query_semantic_scholar(d, client, cfg.semantic_scholar_api_key)),
-        ):
+        for name, fn in _oa_source_queries(doi, client, cfg):
             try:
                 found = await fn()
             except OA_REQUEST_ERRORS as exc:

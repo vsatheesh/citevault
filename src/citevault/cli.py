@@ -14,9 +14,9 @@ import uvicorn
 from rich.console import Console
 from rich.table import Table
 
-from citevault.config import load_config
+from citevault.config import load_config, resolve_app_library_path
 from citevault.launcher import find_free_port
-from citevault.models import FileEntry, PaperRecord, today_iso
+from citevault.models import PaperRecord
 from citevault.services.exporters import (
     build_comparison_rows,
     export_bibtex,
@@ -28,13 +28,13 @@ from citevault.services.exporters import (
 from citevault.services.http_client import PoliteHttpClient
 from citevault.services.importers import (
     PDF_PARSE_ERRORS,
+    attach_pdf_bytes,
     import_pdf_bytes,
     parse_bibtex_records,
     parse_ris_records,
 )
 from citevault.services.lint import lint_library, verify_record
 from citevault.services.oa_resolver import resolve_and_fetch_oa
-from citevault.services.pdf_validator import validate_pdf_bytes
 from citevault.services.resolvers import detect_identifier, resolve_identifier
 from citevault.storage.blob_store import BlobStore
 from citevault.storage.index import SearchIndex
@@ -163,34 +163,26 @@ def attach(
         raise typer.Exit(code=1)
 
     data = pdf_path.read_bytes()
-    report = validate_pdf_bytes(
-        data, rec.title, cfg.pdf_validation, allow_single_page=allow_single_page
-    )
-    if not report.valid and not skip_validation:
-        console.print(f"[red]PDF failed validation:[/red] {'; '.join(report.reasons)}")
-        raise typer.Exit(code=1)
-
-    digest, bpath, created = blobs.put_bytes(data, ext=pdf_path.suffix or ".pdf")
-    if not any(f.sha256 == digest for f in rec.files):
-        rec.files.append(
-            FileEntry(
-                sha256=digest,
-                original_name=pdf_path.name,
-                size_bytes=len(data),
-                pages=report.pages or None,
-                word_count=report.word_count or None,
-                title_match_score=report.title_match_score,
-                validated=report.valid,
-                added_at=today_iso(),
-            )
+    try:
+        entry, _report, created = attach_pdf_bytes(
+            rec,
+            data,
+            pdf_path.name,
+            cfg,
+            blobs,
+            allow_single_page=allow_single_page,
+            skip_validation=skip_validation,
         )
-    rec.access.status = "retrieved-pdf"
-    rec.access.checked_at = today_iso()
-    rec.access.source = "user"
+    except PDF_PARSE_ERRORS as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
     store.save(rec)
     index.upsert(rec, store.read_note(rec.cite_key))
     status_word = "Stored new blob" if created else "Linked existing blob"
-    console.print(f"[green]{status_word}[/green] sha256={digest[:12]}… ({bpath.name}) → [bold]{cite_key}[/bold]")
+    console.print(
+        f"[green]{status_word}[/green] sha256={entry.sha256[:12]}… → [bold]{cite_key}[/bold]"
+    )
 
 
 @app.command()
@@ -478,14 +470,14 @@ def ui(
     open_browser: bool = typer.Option(False, "--open", help="Open CiteVault in your default browser"),
 ) -> None:
     """Launch the local CiteVault Web UI backed by this YAML + SHA-256 library."""
-    cfg = load_config(lib)
-    if not (cfg.library_path / "records").is_dir():
-        init_library(cfg.library_path)
-    os.environ["CITEVAULT_LIB"] = str(cfg.library_path)
+    lib_path = resolve_app_library_path(lib)
+    if not (lib_path / "records").is_dir():
+        init_library(lib_path)
+    os.environ["CITEVAULT_LIB"] = str(lib_path)
     chosen_port = find_free_port(host, start=port)
     url = f"http://{host}:{chosen_port}"
     console.print(f"[green]Serving CiteVault Web UI[/green] at {url}")
-    console.print(f"  Library: {cfg.library_path}")
+    console.print(f"  Library: {lib_path}")
     if open_browser:
         threading.Thread(
             target=lambda: (time.sleep(0.9), webbrowser.open(url)),

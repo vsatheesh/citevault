@@ -272,12 +272,13 @@ export function App() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         defaultArea={nav.kind === 'area' ? nav.name : undefined}
-        onImported={(count, skipped, pdfsFetched = 0) => {
+        onImported={(count, skipped, pdfsFetched = 0, warnings = []) => {
           void invalidateAll()
           const parts = [`Imported ${count} record(s)`]
-          if (pdfsFetched > 0) parts.push(`downloaded ${pdfsFetched} OA PDF(s)`)
+          if (pdfsFetched > 0) parts.push(`attached ${pdfsFetched} PDF(s)`)
           if (skipped > 0) parts.push(`skipped ${skipped} duplicate(s)`)
-          showToast(parts.join(', '))
+          if (warnings.length > 0) parts.push(`⚠ ${warnings[0]}`)
+          showToast(parts.join(' · '))
         }}
       />
 

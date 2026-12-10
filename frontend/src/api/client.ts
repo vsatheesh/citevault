@@ -3,6 +3,7 @@ import type {
   FileEntry,
   ImportCommitResponse,
   ImportResolveResponse,
+  PdfImportResponse,
   ReadingStatus,
   ReferenceItem,
   ReferenceListResponse,
@@ -150,13 +151,13 @@ export const api = {
     })
   },
 
-  importPdf(file: File, areas = '', tags = '', skipValidation = false): Promise<ReferenceItem> {
+  importPdf(file: File, areas = '', tags = '', skipValidation = false): Promise<PdfImportResponse> {
     const fd = new FormData()
     fd.append('file', file)
     if (areas) fd.append('areas', areas)
     if (tags) fd.append('tags', tags)
     if (skipValidation) fd.append('skip_validation', 'true')
-    return request<ReferenceItem>('/api/import/pdf', {
+    return request<PdfImportResponse>('/api/import/pdf', {
       method: 'POST',
       body: fd,
     })

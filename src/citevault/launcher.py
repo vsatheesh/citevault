@@ -12,6 +12,7 @@ from pathlib import Path
 import uvicorn
 
 from citevault import __version__
+from citevault.config import resolve_app_library_path
 from citevault.storage.yaml_store import init_library
 from citevault.web.app import app
 
@@ -52,13 +53,7 @@ def main() -> None:
         print(f"CiteVault {__version__}")
         return
 
-    if args.lib is not None:
-        lib_path = args.lib.expanduser().resolve()
-    elif os.environ.get("CITEVAULT_LIB"):
-        lib_path = Path(os.environ["CITEVAULT_LIB"]).expanduser().resolve()
-    else:
-        lib_path = Path.home() / "Documents" / "CiteVault"
-
+    lib_path = resolve_app_library_path(args.lib)
     if not (lib_path / "records").is_dir():
         init_library(lib_path)
     os.environ["CITEVAULT_LIB"] = str(lib_path)

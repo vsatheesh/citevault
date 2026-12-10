@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,6 +97,27 @@ def find_library_root(explicit: Path | str | None = None) -> Path:
         if (parent / "citevault.toml").is_file():
             return parent
     return cur
+
+
+def resolve_app_library_path(
+    explicit: Path | str | None = None,
+    *,
+    repo_root: Path | None = None,
+) -> Path:
+    """Single source of truth for resolving the Web UI / desktop launcher library path."""
+    if explicit is not None:
+        return Path(explicit).expanduser().resolve()
+    env_lib = os.environ.get("CITEVAULT_LIB")
+    if env_lib:
+        return Path(env_lib).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        return Path.home() / "Documents" / "CiteVault"
+    cur = find_library_root()
+    if (cur / "citevault.toml").is_file():
+        return cur
+    if repo_root is not None:
+        return repo_root / "library"
+    return Path.home() / "Documents" / "CiteVault"
 
 
 def load_config(library_path: Path | str | None = None) -> CiteVaultConfig:

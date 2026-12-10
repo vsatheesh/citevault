@@ -353,3 +353,46 @@ async def import_pdf_bytes(
         warnings=warnings,
         used_stub_fallback=used_stub_fallback,
     )
+
+
+def attach_pdf_bytes(
+    record: PaperRecord,
+    pdf_bytes: bytes,
+    filename: str,
+    cfg: CiteVaultConfig,
+    blobs: BlobStore,
+    *,
+    allow_single_page: bool = False,
+    skip_validation: bool = False,
+) -> tuple[FileEntry, ValidationReport, bool]:
+    """Shared PDF attach pipeline: validate, store by SHA-256, link to record, and update access."""
+    if not pdf_bytes or not pdf_bytes.lstrip().startswith(b"%PDF"):
+        raise ValueError("Uploaded file is not a valid PDF (missing %PDF header)")
+
+    report = validate_pdf_bytes(
+        pdf_bytes,
+        record.title,
+        cfg.pdf_validation,
+        allow_single_page=allow_single_page,
+    )
+    if not report.valid and not skip_validation:
+        raise ValueError(f"PDF validation failed: {'; '.join(report.reasons)}")
+
+    ext = Path(filename).suffix or ".pdf"
+    digest, _path, created_new = blobs.put_bytes(pdf_bytes, ext=ext)
+    entry = FileEntry(
+        sha256=digest,
+        original_name=filename,
+        size_bytes=len(pdf_bytes),
+        pages=report.pages or None,
+        word_count=report.word_count or None,
+        title_match_score=report.title_match_score,
+        validated=report.valid,
+        added_at=today_iso(),
+    )
+    if not any(f.sha256 == digest for f in record.files):
+        record.files.append(entry)
+    record.access.status = "retrieved-pdf"
+    record.access.checked_at = today_iso()
+    record.access.source = "user"
+    return entry, report, created_new

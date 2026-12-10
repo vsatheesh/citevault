@@ -15,7 +15,7 @@ interface ImportModalProps {
   open: boolean
   onClose: () => void
   defaultArea?: string
-  onImported: (count: number, skipped: number, pdfsFetched?: number) => void
+  onImported: (count: number, skipped: number, pdfsFetched?: number, warnings?: string[]) => void
 }
 
 type ImportTab = 'identifier' | 'pdf' | 'file' | 'manual'
@@ -109,7 +109,7 @@ export function ImportModal({
         skip_duplicates: skipDuplicates,
         fetch_oa_pdf: fetchOaPdf,
       })
-      onImported(res.imported.length, res.skipped_count, res.pdfs_fetched ?? 0)
+      onImported(res.imported.length, res.skipped_count, res.pdfs_fetched ?? 0, res.warnings ?? [])
       if (errors.length > 0) {
         setError(errors.join('; '))
       } else {
@@ -175,7 +175,7 @@ export function ImportModal({
         skip_duplicates: skipDuplicates,
         fetch_oa_pdf: fetchOaPdf,
       })
-      onImported(res.imported.length, res.skipped_count, res.pdfs_fetched ?? 0)
+      onImported(res.imported.length, res.skipped_count, res.pdfs_fetched ?? 0, res.warnings ?? [])
       setIdInput('')
       setRawText('')
       resetAndClose()
@@ -192,16 +192,20 @@ export function ImportModal({
     setError(null)
     let importedCount = 0
     const errors: string[] = []
+    const allWarnings: string[] = []
     try {
       for (const file of pdfFiles) {
         try {
-          await api.importPdf(file, areaInput.trim(), tagInput.trim(), skipPdfValidation)
+          const imported = await api.importPdf(file, areaInput.trim(), tagInput.trim(), skipPdfValidation)
           importedCount += 1
+          if (imported.warnings?.length) {
+            allWarnings.push(...imported.warnings)
+          }
         } catch (e) {
           errors.push(`${file.name}: ${e instanceof Error ? e.message : 'failed'}`)
         }
       }
-      if (importedCount > 0) onImported(importedCount, 0)
+      if (importedCount > 0) onImported(importedCount, 0, importedCount, allWarnings)
       if (errors.length > 0) setError(errors.join('; '))
       else resetAndClose()
     } finally {

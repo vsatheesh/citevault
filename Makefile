@@ -27,8 +27,10 @@ serve: build
 	.venv/bin/uvicorn citevault.web.app:app --host 127.0.0.1 --port $(PORT)
 
 test-cli:
+	.venv/bin/ruff check src tests
 	.venv/bin/pytest -v
 
 test:
+	.venv/bin/ruff check src tests
 	.venv/bin/pytest -v
 	cd frontend && npm run test -- --run && npx tsc --noEmit

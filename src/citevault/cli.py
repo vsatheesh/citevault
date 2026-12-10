@@ -2,17 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import threading
+import time
+import webbrowser
 from pathlib import Path
 from typing import Optional
 
 import typer
+import uvicorn
 from rich.console import Console
 from rich.table import Table
 
 from citevault.config import load_config
-from citevault.models import FileEntry, PaperLabel, PaperRecord, today_iso
+from citevault.launcher import find_free_port
+from citevault.models import FileEntry, PaperRecord, today_iso
 from citevault.services.exporters import (
-    COMPARE_COLUMNS,
     build_comparison_rows,
     export_bibtex,
     export_comparison_csv,
@@ -22,7 +27,8 @@ from citevault.services.exporters import (
 )
 from citevault.services.http_client import PoliteHttpClient
 from citevault.services.importers import (
-    extract_pdf_stub_metadata,
+    PDF_PARSE_ERRORS,
+    import_pdf_bytes,
     parse_bibtex_records,
     parse_ris_records,
 )
@@ -88,48 +94,26 @@ def add(
             added = parse_ris_records(p.read_text(encoding="utf-8-sig"), existing_keys=existing_keys)
         elif suffix == ".pdf":
             pdf_bytes = p.read_bytes()
-            stub, doi, arxiv_id = extract_pdf_stub_metadata(pdf_bytes, p.name, existing_keys=existing_keys)
-
-            async def _enrich() -> PaperRecord:
-                async with PoliteHttpClient(cfg) as client:
-                    if doi:
-                        try:
-                            return await resolve_identifier(doi, client, existing_keys=existing_keys)
-                        except Exception:
-                            pass
-                    if arxiv_id:
-                        try:
-                            return await resolve_identifier(f"arXiv:{arxiv_id}", client, existing_keys=existing_keys)
-                        except Exception:
-                            pass
-                return stub
-
-            rec = asyncio.run(_enrich())
-            report = validate_pdf_bytes(
-                pdf_bytes, rec.title, cfg.pdf_validation, allow_single_page=allow_single_page
-            )
-            if not report.valid and not skip_validation:
-                console.print(f"[red]PDF failed validation:[/red] {'; '.join(report.reasons)}")
-                console.print("Re-run with --skip-validation if you want to attach it anyway.")
-                raise typer.Exit(code=1)
-
-            digest, _bpath, _new = blobs.put_bytes(pdf_bytes, ext=".pdf")
-            rec.files.append(
-                FileEntry(
-                    sha256=digest,
-                    original_name=p.name,
-                    size_bytes=len(pdf_bytes),
-                    pages=report.pages or None,
-                    word_count=report.word_count or None,
-                    title_match_score=report.title_match_score,
-                    validated=report.valid,
-                    added_at=today_iso(),
+            try:
+                result = asyncio.run(
+                    import_pdf_bytes(
+                        pdf_bytes,
+                        p.name,
+                        cfg,
+                        blobs,
+                        existing_keys,
+                        allow_single_page=allow_single_page,
+                        skip_validation=skip_validation,
+                    )
                 )
-            )
-            rec.access.status = "retrieved-pdf"
-            rec.access.checked_at = today_iso()
-            rec.access.source = "user"
-            added = [rec]
+            except PDF_PARSE_ERRORS as exc:
+                console.print(f"[red]PDF import failed:[/red] {exc}")
+                console.print("Re-run with --skip-validation if you want to attach it anyway.")
+                raise typer.Exit(code=1) from exc
+
+            for w in result.warnings:
+                console.print(f"[yellow]Warning:[/yellow] {w}")
+            added = [result.record]
         else:
             console.print(f"[red]Unsupported file extension:[/red] {suffix}")
             raise typer.Exit(code=1)
@@ -494,14 +478,6 @@ def ui(
     open_browser: bool = typer.Option(False, "--open", help="Open CiteVault in your default browser"),
 ) -> None:
     """Launch the local CiteVault Web UI backed by this YAML + SHA-256 library."""
-    import os
-    import threading
-    import time
-    import webbrowser
-    import uvicorn
-
-    from citevault.launcher import find_free_port
-
     cfg = load_config(lib)
     if not (cfg.library_path / "records").is_dir():
         init_library(cfg.library_path)

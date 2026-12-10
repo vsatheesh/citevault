@@ -10,7 +10,7 @@ from conftest import make_valid_paper_pdf
 
 
 def test_unified_web_api_roundtrip(temp_lib: CiteVaultConfig) -> None:
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     h = client.get("/api/health")
     assert h.status_code == 200

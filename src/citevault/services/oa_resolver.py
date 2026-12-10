@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
+
+import httpx
 
 from citevault.config import CiteVaultConfig
 from citevault.models import FileEntry, PaperRecord, today_iso
 from citevault.services.http_client import PoliteHttpClient
 from citevault.services.pdf_validator import ValidationReport, validate_pdf_bytes
 from citevault.storage.blob_store import BlobStore
+
+logger = logging.getLogger(__name__)
+OA_REQUEST_ERRORS = (httpx.HTTPError, ValueError, KeyError, OSError)
 
 
 @dataclass
@@ -188,17 +194,18 @@ async def discover_oa_candidates(
         )
 
     for doi in dois:
-        for fn in (
-            lambda d=doi: _query_unpaywall(d, client, cfg.contact_email),
-            lambda d=doi: _query_europe_pmc(d, client),
-            lambda d=doi: _query_openalex(d, client),
-            lambda d=doi: _query_semantic_scholar(d, client, cfg.semantic_scholar_api_key),
-            lambda d=doi: _query_crossref_oa(d, client),
+        for name, fn in (
+            ("unpaywall", lambda d=doi: _query_unpaywall(d, client, cfg.contact_email)),
+            ("europepmc", lambda d=doi: _query_europe_pmc(d, client)),
+            ("openalex", lambda d=doi: _query_openalex(d, client)),
+            ("semantic_scholar", lambda d=doi: _query_semantic_scholar(d, client, cfg.semantic_scholar_api_key)),
+            ("crossref", lambda d=doi: _query_crossref_oa(d, client)),
         ):
             try:
                 found = await fn()
                 candidates.extend(found)
-            except Exception:
+            except OA_REQUEST_ERRORS as exc:
+                logger.warning("OA resolver '%s' failed for DOI %s: %s", name, doi, exc)
                 continue
 
     return candidates
@@ -229,7 +236,8 @@ async def resolve_and_fetch_oa(
             if cand.pdf_url:
                 try:
                     r = await client.get(cand.pdf_url, use_cache=False)
-                except Exception as exc:
+                except OA_REQUEST_ERRORS as exc:
+                    logger.warning("OA PDF download failed (%s): %s", cand.pdf_url, exc)
                     rejection_notes.append(f"{cand.source}: download error ({exc})")
                     if best_free_link is None:
                         best_free_link = cand
@@ -314,8 +322,9 @@ async def resolve_and_fetch_oa(
                             file_entry=entry,
                             notes=record.access.notes,
                         )
-                except Exception:
-                    pass
+                except OA_REQUEST_ERRORS as exc:
+                    logger.warning("OA text download failed (%s): %s", cand.text_url, exc)
+                    rejection_notes.append(f"{cand.source}: text download error ({exc})")
                 if best_free_link is None:
                     best_free_link = cand
             elif cand.landing_url and best_free_link is None:
@@ -339,16 +348,18 @@ async def resolve_and_fetch_oa(
 
     # 2. Query OA resolvers lazily in fastest/most-reliable order across primary & version DOIs
     for doi in record.all_dois():
-        for fn in (
-            lambda d=doi: _query_unpaywall(d, client, cfg.contact_email),
-            lambda d=doi: _query_openalex(d, client),
-            lambda d=doi: _query_europe_pmc(d, client),
-            lambda d=doi: _query_crossref_oa(d, client),
-            lambda d=doi: _query_semantic_scholar(d, client, cfg.semantic_scholar_api_key),
+        for name, fn in (
+            ("unpaywall", lambda d=doi: _query_unpaywall(d, client, cfg.contact_email)),
+            ("openalex", lambda d=doi: _query_openalex(d, client)),
+            ("europepmc", lambda d=doi: _query_europe_pmc(d, client)),
+            ("crossref", lambda d=doi: _query_crossref_oa(d, client)),
+            ("semantic_scholar", lambda d=doi: _query_semantic_scholar(d, client, cfg.semantic_scholar_api_key)),
         ):
             try:
                 found = await fn()
-            except Exception:
+            except OA_REQUEST_ERRORS as exc:
+                logger.warning("OA resolver '%s' failed for DOI %s: %s", name, doi, exc)
+                rejection_notes.append(f"{name} lookup error ({exc})")
                 continue
             if found:
                 hit = await _try_candidates(found)
@@ -358,7 +369,12 @@ async def resolve_and_fetch_oa(
     if best_free_link is None:
         record.access.status = "no-open-copy-found"
         record.access.checked_at = now
-        record.access.notes = "Checked Unpaywall, OpenAlex, Europe PMC, Crossref, Semantic Scholar, PMC."
+        base_note = "Checked Unpaywall, OpenAlex, Europe PMC, Crossref, Semantic Scholar, PMC."
+        record.access.notes = (
+            f"{base_note} Errors: {'; '.join(rejection_notes)}"
+            if rejection_notes
+            else base_note
+        )
         return OaResolutionOutcome(status="no-open-copy-found", notes=record.access.notes)
 
     chosen_url = best_free_link.pdf_url or best_free_link.landing_url or best_free_link.text_url

@@ -1,24 +1,40 @@
 from __future__ import annotations
 
 import io
+import logging
 import re
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import bibtexparser
+import httpx
 import rispy
 from bibtexparser.bparser import BibTexParser
 from bibtexparser.customization import convert_to_unicode
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
+from citevault.config import CiteVaultConfig
 from citevault.models import (
     Author,
+    FileEntry,
     ItemType,
     PaperRecord,
     generate_cite_key,
     normalize_arxiv_id,
     normalize_doi,
     normalize_pmid,
+    today_iso,
 )
+from citevault.services.http_client import PoliteHttpClient
+from citevault.services.pdf_validator import ValidationReport, validate_pdf_bytes
+from citevault.services.resolvers import resolve_identifier
+from citevault.storage.blob_store import BlobStore
+
+logger = logging.getLogger(__name__)
+PDF_PARSE_ERRORS = (PdfReadError, ValueError, KeyError, IndexError, TypeError, OSError)
+RESOLVE_ERRORS = (httpx.HTTPError, ValueError, ET.ParseError, OSError)
 
 BIBTEX_TO_CSL: dict[str, ItemType] = {
     "article": "article-journal",
@@ -187,12 +203,20 @@ def parse_ris_records(text: str, existing_keys: set[str] | None = None) -> list[
     return out
 
 
+@dataclass
+class PdfImportResult:
+    record: PaperRecord
+    validation: ValidationReport
+    warnings: list[str] = field(default_factory=list)
+    used_stub_fallback: bool = False
+
+
 def extract_pdf_stub_metadata(
     pdf_bytes: bytes,
     filename: str,
     existing_keys: set[str] | None = None,
-) -> tuple[PaperRecord, str | None, str | None]:
-    """Extract fallback metadata + (doi, arxiv_id) from a PDF."""
+) -> tuple[PaperRecord, str | None, str | None, list[str]]:
+    """Extract fallback metadata + (doi, arxiv_id, warnings) from a PDF."""
     reader = PdfReader(io.BytesIO(pdf_bytes))
     meta = reader.metadata or {}
     raw_title = str(meta.get("/Title") or "").strip()
@@ -200,12 +224,15 @@ def extract_pdf_stub_metadata(
     raw_date = str(meta.get("/CreationDate") or meta.get("/ModDate") or "").strip()
 
     year = _extract_year(raw_date)
-    head_pages = []
-    for p in reader.pages[:3]:
+    head_pages: list[str] = []
+    warnings: list[str] = []
+    for idx, p in enumerate(reader.pages[:3], start=1):
         try:
             head_pages.append(p.extract_text() or "")
-        except Exception:
-            pass
+        except PDF_PARSE_ERRORS as exc:
+            msg = f"Page {idx} text extraction failed for {filename}: {exc}"
+            logger.warning(msg)
+            warnings.append(msg)
     head_text = "\n".join(head_pages)
 
     doi: str | None = None
@@ -234,4 +261,95 @@ def extract_pdf_stub_metadata(
         arxiv_id=arxiv_id,
     )
     rec.set_provenance(["title", "authors", "year"], "pdf")
-    return rec, doi, arxiv_id
+    return rec, doi, arxiv_id, warnings
+
+
+async def import_pdf_bytes(
+    pdf_bytes: bytes,
+    filename: str,
+    cfg: CiteVaultConfig,
+    blobs: BlobStore,
+    existing_keys: set[str],
+    *,
+    allow_single_page: bool = False,
+    skip_validation: bool = False,
+) -> PdfImportResult:
+    """Shared PDF import pipeline for both CLI and Web UI.
+
+    Extracts identifiers, enriches via Crossref/arXiv (recording explicit warnings on fallback),
+    validates the PDF, and stores it by SHA-256 content hash.
+    """
+    if not pdf_bytes or not pdf_bytes.lstrip().startswith(b"%PDF"):
+        raise ValueError("Uploaded file is not a valid PDF (missing %PDF header)")
+
+    stub, doi, arxiv_id, warnings = extract_pdf_stub_metadata(
+        pdf_bytes, filename, existing_keys=existing_keys
+    )
+    rec = stub
+    used_stub_fallback = True
+
+    async with PoliteHttpClient(cfg) as client:
+        if doi:
+            try:
+                rec = await resolve_identifier(doi, client, existing_keys=existing_keys)
+                used_stub_fallback = False
+            except RESOLVE_ERRORS as exc:
+                msg = (
+                    f"DOI lookup failed for '{doi}' ({exc}); "
+                    "fell back to embedded PDF metadata — please verify citation fields."
+                )
+                logger.warning(msg)
+                warnings.append(msg)
+        if used_stub_fallback and arxiv_id:
+            try:
+                rec = await resolve_identifier(
+                    f"arXiv:{arxiv_id}", client, existing_keys=existing_keys
+                )
+                used_stub_fallback = False
+            except RESOLVE_ERRORS as exc:
+                msg = (
+                    f"arXiv lookup failed for '{arxiv_id}' ({exc}); "
+                    "fell back to embedded PDF metadata — please verify citation fields."
+                )
+                logger.warning(msg)
+                warnings.append(msg)
+
+    if used_stub_fallback and not doi and not arxiv_id:
+        warnings.append(
+            "No DOI or arXiv ID found in PDF; used embedded PDF metadata — please verify citation fields."
+        )
+
+    validation = validate_pdf_bytes(
+        pdf_bytes,
+        rec.title,
+        cfg.pdf_validation,
+        allow_single_page=allow_single_page,
+    )
+    if not validation.valid and not skip_validation:
+        raise ValueError(f"PDF validation failed: {'; '.join(validation.reasons)}")
+
+    digest, _path, _new = blobs.put_bytes(pdf_bytes, ext=".pdf")
+    rec.files.append(
+        FileEntry(
+            sha256=digest,
+            original_name=filename,
+            size_bytes=len(pdf_bytes),
+            pages=validation.pages or None,
+            word_count=validation.word_count or None,
+            title_match_score=validation.title_match_score,
+            validated=validation.valid,
+            added_at=today_iso(),
+        )
+    )
+    rec.access.status = "retrieved-pdf"
+    rec.access.checked_at = today_iso()
+    rec.access.source = "user"
+    if warnings:
+        rec.access.notes = "; ".join(warnings)
+
+    return PdfImportResult(
+        record=rec,
+        validation=validation,
+        warnings=warnings,
+        used_stub_fallback=used_stub_fallback,
+    )

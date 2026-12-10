@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import html
+import logging
 import re
 import xml.etree.ElementTree as ET
 from typing import Any
+
+import httpx
+
+logger = logging.getLogger(__name__)
 
 from citevault.models import (
     Author,
@@ -207,8 +212,8 @@ async def _record_from_crossref(
                 )
                 if abstract:
                     abstract_source = "openalex"
-        except Exception:
-            pass
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            logger.warning("OpenAlex abstract enrichment failed for %s: %s", norm_doi, exc)
 
     cite_key = generate_cite_key(authors, year, title or "", existing_keys=existing_keys)
     rec = PaperRecord(

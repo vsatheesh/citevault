@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import io
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
 
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from citevault.config import PdfValidationConfig
 from citevault.models import STOPWORDS
+
+logger = logging.getLogger(__name__)
+PDF_READ_ERRORS = (PdfReadError, ValueError, KeyError, IndexError, TypeError, OSError)
 
 
 @dataclass
@@ -51,15 +56,17 @@ def validate_pdf_bytes(
 
     try:
         reader = PdfReader(io.BytesIO(data))
-    except Exception as exc:
+    except PDF_READ_ERRORS as exc:
+        logger.warning("Failed to open PDF for validation: %s", exc)
         return ValidationReport(valid=False, reasons=[f"Unreadable PDF: {exc}"])
 
     num_pages = len(reader.pages)
     page_texts: list[str] = []
-    for page in reader.pages:
+    for idx, page in enumerate(reader.pages, start=1):
         try:
             page_texts.append(page.extract_text() or "")
-        except Exception:
+        except PDF_READ_ERRORS as exc:
+            logger.warning("PDF page %d text extraction failed: %s", idx, exc)
             page_texts.append("")
 
     full_text = "\n".join(page_texts)

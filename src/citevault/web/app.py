@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
+import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -29,7 +32,6 @@ from citevault.models import (
     today_iso,
 )
 from citevault.services.exporters import (
-    COMPARE_COLUMNS,
     build_comparison_rows,
     export_bibtex,
     export_comparison_csv,
@@ -40,17 +42,22 @@ from citevault.services.exporters import (
 )
 from citevault.services.http_client import PoliteHttpClient
 from citevault.services.importers import (
-    extract_pdf_stub_metadata,
+    PDF_PARSE_ERRORS,
+    import_pdf_bytes,
     parse_bibtex_records,
     parse_ris_records,
 )
 from citevault.services.lint import lint_library, verify_record
-from citevault.services.oa_resolver import resolve_and_fetch_oa
+from citevault.services.oa_resolver import OA_REQUEST_ERRORS, resolve_and_fetch_oa
 from citevault.services.pdf_validator import validate_pdf_bytes
 from citevault.services.resolvers import resolve_identifier
 from citevault.storage.blob_store import BlobStore
 from citevault.storage.index import SearchIndex
 from citevault.storage.yaml_store import YamlStore, init_library
+from citevault.web.security import LocalhostGuardMiddleware
+
+logger = logging.getLogger(__name__)
+RESOLVE_ERRORS = (httpx.HTTPError, ValueError, ET.ParseError, OSError)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -198,6 +205,7 @@ class ExportIn(BaseModel):
 
 app = FastAPI(title="CiteVault Unified API", version="0.2.0")
 
+app.add_middleware(LocalhostGuardMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
@@ -615,7 +623,8 @@ async def import_resolve(req: ImportResolveIn) -> dict[str, Any]:
                         "duplicate_title": dup.title if dup else None,
                     }
                 )
-            except Exception as exc:
+            except RESOLVE_ERRORS as exc:
+                logger.warning("Identifier lookup failed for '%s': %s", cleaned, exc)
                 items.append({"source": cleaned, "error": str(exc)})
     return {"items": items}
 
@@ -670,6 +679,7 @@ async def import_commit(req: ImportCommitIn) -> dict[str, Any]:
     cfg, store, blobs, index = _get_ctx()
     existing_keys = set(store.list_keys())
     imported: list[dict[str, Any]] = []
+    warnings: list[str] = []
     skipped = 0
     pdfs_fetched = 0
 
@@ -695,13 +705,20 @@ async def import_commit(req: ImportCommitIn) -> dict[str, Any]:
                     outcome = await resolve_and_fetch_oa(rec, client, cfg, blobs, download=True)
                     if outcome.status == "retrieved-pdf":
                         pdfs_fetched += 1
-                except Exception:
-                    pass
+                except OA_REQUEST_ERRORS as exc:
+                    msg = f"OA PDF fetch failed for {rec.cite_key}: {exc}"
+                    logger.warning(msg)
+                    warnings.append(msg)
             store.save(rec)
             index.upsert(rec, store.read_note(rec.cite_key))
             imported.append(_serialize_record(rec, store))
 
-    return {"imported": imported, "skipped_count": skipped, "pdfs_fetched": pdfs_fetched}
+    return {
+        "imported": imported,
+        "skipped_count": skipped,
+        "pdfs_fetched": pdfs_fetched,
+        "warnings": warnings,
+    }
 
 
 @app.post("/api/import/pdf", status_code=201)
@@ -713,50 +730,25 @@ async def import_pdf(
 ) -> dict[str, Any]:
     cfg, store, blobs, index = _get_ctx()
     pdf_bytes = await file.read()
-    if not pdf_bytes or not pdf_bytes.lstrip().startswith(b"%PDF"):
-        raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF")
-
     filename = file.filename or "document.pdf"
     existing_keys = set(store.list_keys())
-    stub, doi, arxiv_id = extract_pdf_stub_metadata(pdf_bytes, filename, existing_keys=existing_keys)
 
-    rec = stub
-    async with PoliteHttpClient(cfg) as client:
-        if doi:
-            try:
-                rec = await resolve_identifier(doi, client, existing_keys=existing_keys)
-            except Exception:
-                pass
-        elif arxiv_id:
-            try:
-                rec = await resolve_identifier(f"arXiv:{arxiv_id}", client, existing_keys=existing_keys)
-            except Exception:
-                pass
-
-    report = validate_pdf_bytes(pdf_bytes, rec.title, cfg.pdf_validation, allow_single_page=True)
-    if not report.valid and not skip_validation:
-        raise HTTPException(
-            status_code=422,
-            detail=f"PDF validation failed: {'; '.join(report.reasons)}",
+    try:
+        result = await import_pdf_bytes(
+            pdf_bytes,
+            filename,
+            cfg,
+            blobs,
+            existing_keys,
+            allow_single_page=True,
+            skip_validation=skip_validation,
         )
+    except PDF_PARSE_ERRORS as exc:
+        msg = str(exc)
+        status = 422 if "validation failed" in msg.lower() else 400
+        raise HTTPException(status_code=status, detail=msg) from exc
 
-    digest, _path, _new = blobs.put_bytes(pdf_bytes, ext=".pdf")
-    rec.files.append(
-        FileEntry(
-            sha256=digest,
-            original_name=filename,
-            size_bytes=len(pdf_bytes),
-            pages=report.pages or None,
-            word_count=report.word_count or None,
-            title_match_score=report.title_match_score,
-            validated=report.valid,
-            added_at=today_iso(),
-        )
-    )
-    rec.access.status = "retrieved-pdf"
-    rec.access.checked_at = today_iso()
-    rec.access.source = "user"
-
+    rec = result.record
     parsed_tags = [t.strip() for t in tags.split(",") if t.strip()]
     if parsed_tags:
         rec.tags = list(dict.fromkeys([*rec.tags, *parsed_tags]))
@@ -766,7 +758,10 @@ async def import_pdf(
 
     store.save(rec)
     index.upsert(rec, store.read_note(rec.cite_key))
-    return _serialize_record(rec, store)
+    payload = _serialize_record(rec, store)
+    payload["warnings"] = result.warnings
+    payload["used_stub_fallback"] = result.used_stub_fallback
+    return payload
 
 
 @app.post("/api/export")

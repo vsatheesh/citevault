@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import socket
-import sys
 import threading
 import time
 import webbrowser
@@ -14,6 +14,8 @@ import uvicorn
 from citevault import __version__
 from citevault.storage.yaml_store import init_library
 from citevault.web.app import app
+
+logger = logging.getLogger(__name__)
 
 
 def find_free_port(host: str = "127.0.0.1", start: int = 8420, end: int = 8499) -> int:
@@ -33,8 +35,8 @@ def _open_browser_when_ready(url: str) -> None:
     time.sleep(1.0)
     try:
         webbrowser.open(url)
-    except Exception:
-        pass
+    except (webbrowser.Error, OSError) as exc:
+        logger.warning("Could not auto-open browser at %s: %s", url, exc)
 
 
 def main() -> None:

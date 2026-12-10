@@ -1,3 +1,5 @@
+"""SHA-256 content-addressed file store and configurable human-readable filename exporter."""
+
 from __future__ import annotations
 
 import hashlib

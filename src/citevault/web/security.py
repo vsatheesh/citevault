@@ -1,3 +1,5 @@
+"""Pure ASGI localhost guard middleware preventing DNS rebinding and cross-site form POST CSRF."""
+
 from __future__ import annotations
 
 import json

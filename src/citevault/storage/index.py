@@ -1,3 +1,5 @@
+"""Disposable, rebuildable SQLite FTS5 search and faceted-filter index derived from YAML records and notes."""
+
 from __future__ import annotations
 
 import json

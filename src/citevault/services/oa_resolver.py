@@ -1,3 +1,5 @@
+"""Open-access resolver chain (arXiv, Unpaywall, OpenAlex, Europe PMC, Crossref, S2, PMC) with PDF validation."""
+
 from __future__ import annotations
 
 import logging
@@ -218,6 +220,122 @@ async def discover_oa_candidates(
     return candidates
 
 
+async def _try_pdf_candidate(
+    record: PaperRecord,
+    cand: OaCandidate,
+    client: PoliteHttpClient,
+    cfg: CiteVaultConfig,
+    blob_store: BlobStore,
+    *,
+    now: str,
+    allow_single_page: bool,
+    rejection_notes: list[str],
+) -> OaResolutionOutcome | None:
+    assert cand.pdf_url is not None
+    try:
+        r = await client.get(cand.pdf_url, use_cache=False)
+    except OA_REQUEST_ERRORS as exc:
+        logger.warning("OA PDF download failed (%s): %s", cand.pdf_url, exc)
+        rejection_notes.append(f"{cand.source}: download error ({exc})")
+        return None
+
+    if r.status_code != 200 or not r.content.lstrip().startswith(b"%PDF"):
+        rejection_notes.append(
+            f"{cand.source} ({cand.pdf_url}) returned HTTP {r.status_code} or non-PDF"
+        )
+        return None
+
+    report = validate_pdf_bytes(
+        r.content, record.title, cfg.pdf_validation, allow_single_page=allow_single_page
+    )
+    if not report.valid:
+        rejection_notes.append(
+            f"{cand.source} ({cand.pdf_url}) rejected: {'; '.join(report.reasons)}"
+        )
+        return None
+
+    digest, _path, _new = blob_store.put_bytes(r.content, ext=".pdf")
+    entry = FileEntry(
+        sha256=digest,
+        original_name=f"{record.cite_key}.pdf",
+        mime_type="application/pdf",
+        size_bytes=len(r.content),
+        pages=report.pages,
+        word_count=report.word_count,
+        title_match_score=report.title_match_score,
+        validated=True,
+        added_at=now,
+    )
+    if not any(f.sha256 == digest for f in record.files):
+        record.files.append(entry)
+    record.access.status = "retrieved-pdf"
+    record.access.checked_at = now
+    record.access.source = cand.source
+    record.access.oa_url = cand.pdf_url
+    record.access.license = cand.license
+    record.access.notes = (
+        f"Retrieved via {cand.source} (DOI {cand.doi_used}); "
+        f"validated {report.pages}p, {report.word_count}w, title_match={report.title_match_score:.2f}"
+    )
+    return OaResolutionOutcome(
+        status="retrieved-pdf",
+        source=cand.source,
+        oa_url=cand.pdf_url,
+        license=cand.license,
+        file_entry=entry,
+        validation_report=report,
+        notes=record.access.notes,
+    )
+
+
+async def _try_text_candidate(
+    record: PaperRecord,
+    cand: OaCandidate,
+    client: PoliteHttpClient,
+    cfg: CiteVaultConfig,
+    blob_store: BlobStore,
+    *,
+    now: str,
+    rejection_notes: list[str],
+) -> OaResolutionOutcome | None:
+    assert cand.text_url is not None
+    try:
+        r = await client.get(cand.text_url, use_cache=False)
+    except OA_REQUEST_ERRORS as exc:
+        logger.warning("OA text download failed (%s): %s", cand.text_url, exc)
+        rejection_notes.append(f"{cand.source}: text download error ({exc})")
+        return None
+
+    word_count = len(r.text.split())
+    if r.status_code != 200 or word_count < cfg.pdf_validation.min_words:
+        return None
+
+    digest, _path, _new = blob_store.put_bytes(r.content, ext=".xml")
+    entry = FileEntry(
+        sha256=digest,
+        original_name=f"{record.cite_key}.xml",
+        mime_type="application/xml",
+        size_bytes=len(r.content),
+        word_count=word_count,
+        validated=True,
+        added_at=now,
+    )
+    if not any(f.sha256 == digest for f in record.files):
+        record.files.append(entry)
+    record.access.status = "retrieved-text"
+    record.access.checked_at = now
+    record.access.source = cand.source
+    record.access.oa_url = cand.text_url
+    record.access.notes = f"Retrieved full-text XML via {cand.source}"
+    return OaResolutionOutcome(
+        status="retrieved-text",
+        source=cand.source,
+        oa_url=cand.text_url,
+        file_entry=entry,
+        notes=record.access.notes,
+    )
+
+
 async def resolve_and_fetch_oa(
     record: PaperRecord,
     client: PoliteHttpClient,
@@ -232,115 +350,40 @@ async def resolve_and_fetch_oa(
     best_free_link: OaCandidate | None = None
     rejection_notes: list[str] = []
 
-    async def _try_candidates(cands: list[OaCandidate]) -> OaResolutionOutcome | None:
+    async def _try_batch(cands: list[OaCandidate]) -> OaResolutionOutcome | None:
         nonlocal best_free_link
         for cand in cands:
             if not download:
-                if best_free_link is None:
-                    best_free_link = cand
+                best_free_link = best_free_link or cand
                 continue
-
             if cand.pdf_url:
-                try:
-                    r = await client.get(cand.pdf_url, use_cache=False)
-                except OA_REQUEST_ERRORS as exc:
-                    logger.warning("OA PDF download failed (%s): %s", cand.pdf_url, exc)
-                    rejection_notes.append(f"{cand.source}: download error ({exc})")
-                    if best_free_link is None:
-                        best_free_link = cand
-                    continue
-
-                if r.status_code == 200 and r.content.lstrip().startswith(b"%PDF"):
-                    report = validate_pdf_bytes(
-                        r.content,
-                        record.title,
-                        cfg.pdf_validation,
-                        allow_single_page=allow_single_page,
-                    )
-                    if report.valid:
-                        digest, _path, _new = blob_store.put_bytes(r.content, ext=".pdf")
-                        entry = FileEntry(
-                            sha256=digest,
-                            original_name=f"{record.cite_key}.pdf",
-                            mime_type="application/pdf",
-                            size_bytes=len(r.content),
-                            pages=report.pages,
-                            word_count=report.word_count,
-                            title_match_score=report.title_match_score,
-                            validated=True,
-                            added_at=now,
-                        )
-                        if not any(f.sha256 == digest for f in record.files):
-                            record.files.append(entry)
-                        record.access.status = "retrieved-pdf"
-                        record.access.checked_at = now
-                        record.access.source = cand.source
-                        record.access.oa_url = cand.pdf_url
-                        record.access.license = cand.license
-                        record.access.notes = (
-                            f"Retrieved via {cand.source} (DOI {cand.doi_used}); "
-                            f"validated {report.pages}p, {report.word_count}w, title_match={report.title_match_score:.2f}"
-                        )
-                        return OaResolutionOutcome(
-                            status="retrieved-pdf",
-                            source=cand.source,
-                            oa_url=cand.pdf_url,
-                            license=cand.license,
-                            file_entry=entry,
-                            validation_report=report,
-                            notes=record.access.notes,
-                        )
-                    else:
-                        rejection_notes.append(
-                            f"{cand.source} ({cand.pdf_url}) rejected: {'; '.join(report.reasons)}"
-                        )
-                else:
-                    rejection_notes.append(
-                        f"{cand.source} ({cand.pdf_url}) returned HTTP {r.status_code} or non-PDF"
-                    )
-                if best_free_link is None:
-                    best_free_link = cand
-
+                hit = await _try_pdf_candidate(
+                    record,
+                    cand,
+                    client,
+                    cfg,
+                    blob_store,
+                    now=now,
+                    allow_single_page=allow_single_page,
+                    rejection_notes=rejection_notes,
+                )
+                if hit is not None:
+                    return hit
+                best_free_link = best_free_link or cand
             elif cand.text_url:
-                try:
-                    r = await client.get(cand.text_url, use_cache=False)
-                    if r.status_code == 200 and len(r.text.split()) >= cfg.pdf_validation.min_words:
-                        digest, _path, _new = blob_store.put_bytes(r.content, ext=".xml")
-                        entry = FileEntry(
-                            sha256=digest,
-                            original_name=f"{record.cite_key}.xml",
-                            mime_type="application/xml",
-                            size_bytes=len(r.content),
-                            word_count=len(r.text.split()),
-                            validated=True,
-                            added_at=now,
-                        )
-                        if not any(f.sha256 == digest for f in record.files):
-                            record.files.append(entry)
-                        record.access.status = "retrieved-text"
-                        record.access.checked_at = now
-                        record.access.source = cand.source
-                        record.access.oa_url = cand.text_url
-                        record.access.notes = f"Retrieved full-text XML via {cand.source}"
-                        return OaResolutionOutcome(
-                            status="retrieved-text",
-                            source=cand.source,
-                            oa_url=cand.text_url,
-                            file_entry=entry,
-                            notes=record.access.notes,
-                        )
-                except OA_REQUEST_ERRORS as exc:
-                    logger.warning("OA text download failed (%s): %s", cand.text_url, exc)
-                    rejection_notes.append(f"{cand.source}: text download error ({exc})")
-                if best_free_link is None:
-                    best_free_link = cand
-            elif cand.landing_url and best_free_link is None:
-                best_free_link = cand
+                hit = await _try_text_candidate(
+                    record, cand, client, cfg, blob_store, now=now, rejection_notes=rejection_notes
+                )
+                if hit is not None:
+                    return hit
+                best_free_link = best_free_link or cand
+            elif cand.landing_url:
+                best_free_link = best_free_link or cand
         return None
 
     # 1. Direct arXiv PDF if known
     if record.arxiv_id:
-        hit = await _try_candidates(
+        hit = await _try_batch(
             [
                 OaCandidate(
                     source="arxiv",
@@ -353,7 +396,7 @@ async def resolve_and_fetch_oa(
         if hit is not None:
             return hit
 
-    # 2. Query OA resolvers lazily in fastest/most-reliable order across primary & version DOIs
+    # 2. Query OA resolvers lazily across primary & version DOIs
     for doi in record.all_dois():
         for name, fn in _oa_source_queries(doi, client, cfg):
             try:
@@ -363,7 +406,7 @@ async def resolve_and_fetch_oa(
                 rejection_notes.append(f"{name} lookup error ({exc})")
                 continue
             if found:
-                hit = await _try_candidates(found)
+                hit = await _try_batch(found)
                 if hit is not None:
                     return hit
 

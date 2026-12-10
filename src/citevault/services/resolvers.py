@@ -1,3 +1,5 @@
+"""Scholarly metadata resolvers for DOIs (Crossref + OpenAlex), PubMed PMIDs, and arXiv IDs."""
+
 from __future__ import annotations
 
 import html

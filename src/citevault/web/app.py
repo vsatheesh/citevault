@@ -1,3 +1,5 @@
+"""FastAPI REST backend and static SPA server for the local CiteVault Web UI."""
+
 from __future__ import annotations
 
 import logging

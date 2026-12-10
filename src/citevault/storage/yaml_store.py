@@ -1,3 +1,5 @@
+"""Deterministic git-friendly YAML record store, Markdown notes manager, and library initializer."""
+
 from __future__ import annotations
 
 from pathlib import Path

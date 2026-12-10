@@ -1,3 +1,5 @@
+"""Exporters for BibTeX, RIS, CSL-JSON, and configurable Markdown/CSV comparison tables."""
+
 from __future__ import annotations
 
 import csv

@@ -1,3 +1,5 @@
+"""Polite async HTTP client with SQLite response caching, per-host rate limiting, and 429/5xx retries."""
+
 from __future__ import annotations
 
 import asyncio

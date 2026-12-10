@@ -1,3 +1,5 @@
+"""Pydantic v2 data models for CiteVault YAML records, provenance, verification, and typed custom fields."""
+
 from __future__ import annotations
 
 import re

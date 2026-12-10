@@ -1,3 +1,5 @@
+"""Typer command-line interface for managing CiteVault libraries, OA PDFs, linting, and exports."""
+
 from __future__ import annotations
 
 import asyncio

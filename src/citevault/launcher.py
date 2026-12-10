@@ -1,3 +1,5 @@
+"""Standalone desktop/Windows launcher that picks a free localhost port and opens CiteVault in the browser."""
+
 from __future__ import annotations
 
 import argparse

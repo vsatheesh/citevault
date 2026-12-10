@@ -1,3 +1,5 @@
+"""Configuration loading for global user settings, per-library citevault.toml, and default paths."""
+
 from __future__ import annotations
 
 import os

@@ -1,3 +1,5 @@
+"""Importers for BibTeX, RIS, and PDF files, plus the shared PDF import and attach pipelines."""
+
 from __future__ import annotations
 
 import io

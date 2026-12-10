@@ -1,3 +1,5 @@
+"""PDF quality gate checking header validity, page count, minimum word count, and first-page title match."""
+
 from __future__ import annotations
 
 import io

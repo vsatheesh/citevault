@@ -83,3 +83,6 @@ Running `citevault compare --format md` (or `csv` / `table`) deterministically b
 # Run all Python + frontend tests and TypeScript check
 make test
 ```
+
+## License
+CiteVault is released under the [MIT License](LICENSE). Third-party notices and Citation Style Language (CC BY-SA 3.0) attribution are documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

@@ -225,6 +225,10 @@ def test_bibtex_parse_and_roundtrip() -> None:
     csl_out = export_csl_json(records)
     assert '"DOI": "10.12688/f1000research.29032.2"' in csl_out
 
+    rec.abstract = "Publisher copyrighted abstract text."
+    assert '"abstract"' in export_csl_json(records, include_abstract=True)
+    assert '"abstract"' not in export_csl_json(records, include_abstract=False)
+
 
 def test_ris_parse_and_roundtrip() -> None:
     records = parse_ris_records(SAMPLE_RIS)

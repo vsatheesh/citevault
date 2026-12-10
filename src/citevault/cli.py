@@ -80,6 +80,7 @@ def add(
     label: Optional[str] = typer.Option(None, "--label", help="Paper label (Foundational|Method|Benchmark|Review|Tool|Pipeline)"),
     allow_single_page: bool = typer.Option(False, "--allow-single-page", help="Allow 1-page PDFs when adding a PDF"),
     skip_validation: bool = typer.Option(False, "--skip-validation", help="Skip PDF validation gate when adding a local PDF"),
+    no_abstract: bool = typer.Option(False, "--no-abstract", help="Omit publisher abstract (recommended for public git reading-list repos)"),
 ) -> None:
     """Add paper(s) by DOI, PMID, arXiv ID, BibTeX, RIS, or PDF."""
     cfg, store, blobs, index = _ctx(lib)
@@ -141,6 +142,8 @@ def add(
         if label:
             rec.custom.label = label  # type: ignore[assignment]
             rec.set_provenance(["custom.label"], "user")
+        if no_abstract:
+            rec.abstract = None
         store.save(rec)
         index.upsert(rec, store.read_note(rec.cite_key))
         console.print(f"[green]Added[/green] [bold]{rec.cite_key}[/bold] — {rec.title}")
@@ -408,6 +411,7 @@ def export(
     tag: Optional[str] = typer.Option(None, "--tag", "-t"),
     area: Optional[str] = typer.Option(None, "--area", "-a"),
     out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    no_abstract: bool = typer.Option(False, "--no-abstract", help="Strip publisher abstracts from export"),
     lib: Optional[Path] = typer.Option(None, "--lib"),
 ) -> None:
     """Export records to BibTeX, RIS, or CSL-JSON."""
@@ -419,7 +423,7 @@ def export(
     elif fmt == "ris":
         text = export_ris(records)
     elif fmt == "csl-json":
-        text = export_csl_json(records)
+        text = export_csl_json(records, include_abstract=not no_abstract)
     else:
         console.print(f"[red]Unsupported format:[/red] {fmt}")
         raise typer.Exit(code=1)

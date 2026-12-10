@@ -84,5 +84,6 @@ Running `citevault compare --format md` (or `csv` / `table`) deterministically b
 make test
 ```
 
-## License
-CiteVault is released under the [MIT License](LICENSE). Third-party notices and Citation Style Language (CC BY-SA 3.0) attribution are documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+## Copyright & License
+- **Legitimate access only:** CiteVault never bypasses paywalls or anti-bot checks, keeps PDFs out of git (`files/` is gitignored), and supports `--no-abstract` on `citevault add` / `export` for public reading-list repos.
+- **License:** CiteVault is released under the [MIT License](LICENSE). Third-party notices and unmodified Citation Style Language (CC BY-SA 3.0) attribution are documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and bundled in the Windows installer.

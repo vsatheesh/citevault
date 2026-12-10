@@ -269,7 +269,16 @@ citevault compare --area workflow-management --format md --out comparison.md
 
 ---
 
-## 9. Troubleshooting
+## 9. Copyright, Open Access & Licensing
+
+- **Legitimate Open-Access routes only:** CiteVault only queries public scholarly APIs (Unpaywall, Europe PMC, OpenAlex, Semantic Scholar, Crossref, PMC, arXiv) and never bypasses paywalls or publisher bot protection. Paywalled or blocked papers are recorded as `free-not-downloaded` (with the official URL) or `no-open-copy-found` so you can download them yourself via institutional/library access and attach them locally.
+- **Never commit PDFs to git:** `citevault init` automatically ignores `files/` and `.citevault/` in `.gitignore`, so only plain-text metadata (`records/*.yaml`) and your own Markdown notes (`notes/*.md`) are tracked in git.
+- **Publisher abstracts in public repos:** Bibliographic facts (title, authors, year, journal, DOI, tags, your own notes) are safe to share publicly, whereas publisher abstracts may carry copyright restrictions. Use `--no-abstract` with `citevault add` or `citevault export --format csl-json --no-abstract` when maintaining or exporting a **public** reading-list repository.
+- **Licenses & Attribution:** CiteVault is MIT-licensed ([LICENSE](LICENSE)). Unmodified Citation Style Language (CSL) styles and locales bundled via `@citation-js/plugin-csl` are licensed under **CC BY-SA 3.0** and attributed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) (both files are also included inside the Windows installer).
+
+---
+
+## 10. Troubleshooting
 
 - **`address already in use` on startup**: Run with a different port, e.g., `PORT=9000 make serve`.
 - **DOI / PMID / arXiv lookup fails**: Verify your internet connection; external APIs (Crossref, OpenAlex, PubMed, arXiv) are only contacted during identifier lookup or PDF DOI enrichment. Everything else works 100% offline.

@@ -36,7 +36,7 @@ CSL_TO_RIS: dict[str, str] = {
 }
 
 
-def record_to_csl(rec: PaperRecord) -> dict[str, Any]:
+def record_to_csl(rec: PaperRecord, *, include_abstract: bool = True) -> dict[str, Any]:
     csl_type = "article" if rec.item_type == "preprint" else rec.item_type
     if csl_type == "misc":
         csl_type = "document"
@@ -74,7 +74,7 @@ def record_to_csl(rec: PaperRecord) -> dict[str, Any]:
         csl["PMID"] = rec.pmid
     if rec.url:
         csl["URL"] = rec.url
-    if rec.abstract:
+    if include_abstract and rec.abstract:
         csl["abstract"] = rec.abstract
     return csl
 
@@ -163,8 +163,15 @@ def export_ris(records: list[PaperRecord]) -> str:
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
-def export_csl_json(records: list[PaperRecord]) -> str:
-    return json.dumps([record_to_csl(r) for r in records], indent=2, ensure_ascii=False) + "\n"
+def export_csl_json(records: list[PaperRecord], *, include_abstract: bool = True) -> str:
+    return (
+        json.dumps(
+            [record_to_csl(r, include_abstract=include_abstract) for r in records],
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
 
 
 COMPARE_COLUMNS: list[tuple[str, str]] = [

@@ -6,6 +6,7 @@ import argparse
 import logging
 import os
 import socket
+import sys
 import threading
 import time
 import webbrowser
@@ -19,6 +20,19 @@ from citevault.storage.yaml_store import init_library
 from citevault.web.app import app
 
 logger = logging.getLogger(__name__)
+
+
+def _ensure_stdio_for_gui_bundle(lib_path: Path) -> None:
+    """Redirect stdout/stderr to a log file when launched as a console-less macOS .app bundle."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    log_dir = lib_path / ".citevault"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = (log_dir / "citevault.log").open("a", encoding="utf-8", buffering=1)
+    if sys.stdout is None:
+        sys.stdout = log_file
+    if sys.stderr is None:
+        sys.stderr = log_file
 
 
 def find_free_port(host: str = "127.0.0.1", start: int = 8420, end: int = 8499) -> int:
@@ -58,6 +72,7 @@ def main() -> None:
     lib_path = resolve_app_library_path(args.lib)
     if not (lib_path / "records").is_dir():
         init_library(lib_path)
+    _ensure_stdio_for_gui_bundle(lib_path)
     os.environ["CITEVAULT_LIB"] = str(lib_path)
 
     port = find_free_port(args.host, start=args.port)
@@ -73,7 +88,15 @@ def main() -> None:
     if not args.no_browser:
         threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
 
-    uvicorn.run(app, host=args.host, port=port, log_level="warning")
+    # Disable uvicorn's TTY-detecting log_config when running inside a console-less .app bundle
+    use_default_log_cfg = sys.stderr is not None and hasattr(sys.stderr, "isatty") and sys.stderr.isatty()
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=port,
+        log_level="warning",
+        **({} if use_default_log_cfg else {"log_config": None}),
+    )
 
 
 if __name__ == "__main__":

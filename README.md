@@ -24,6 +24,11 @@ See the full **[User Manual](USER_MANUAL.md)** for detailed instructions on inst
 
 ## Quick Start
 
+### macOS Installer (No Python or Node Required)
+1. Download **`CiteVault-<version>-macos-arm64.dmg`** from the GitHub **Releases** page (or build locally with `bash packaging/macos/build_dmg.sh`).
+2. Open the `.dmg` and drag **CiteVault.app** into **Applications**.
+3. On first launch (unsigned app), right-click **CiteVault.app → Open** (or allow it in *System Settings → Privacy & Security → Open Anyway*). Your portable library is stored in `~/Documents/CiteVault`.
+
 ### Windows Installer (No Python or Node Required)
 1. Download **`CiteVault-Setup-<version>.exe`** from the GitHub **Releases** page (or the **Build Windows Installer** GitHub Actions artifact).
 2. Double-click to install (per-user install in `%LOCALAPPDATA%\CiteVault` — **no admin rights required**).

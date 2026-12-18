@@ -490,3 +490,14 @@ def ui(
             daemon=True,
         ).start()
     uvicorn.run("citevault.web.app:app", host=host, port=chosen_port)
+
+
+@app.command()
+def mcp(
+    lib: Optional[Path] = typer.Option(None, "--lib", help="Path to CiteVault library"),
+) -> None:
+    """Start the CiteVault MCP server over stdio for AI assistants."""
+    from citevault.mcp_server import create_mcp_server
+
+    server = create_mcp_server(lib)
+    server.run(transport="stdio")

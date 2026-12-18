@@ -83,6 +83,23 @@ verification:
 
 Running `citevault compare --format md` (or `csv` / `table`) deterministically builds a comparison table from those YAML records — no LLM calls during export. See **[Section 8 of the User Manual](USER_MANUAL.md#8-cli-workflow-git-tracked-yaml--comparison-tables)** for the full CLI reference and schema details.
 
+### MCP Server (AI Assistants: Antigravity, Claude Desktop, Cursor)
+Expose your CiteVault library over stdio MCP (`search_papers`, `get_paper`, `add_paper`, `annotate_paper`, `verify_paper`, `lint_bibliography`, `export_bibliography`). All AI-written annotations are automatically marked `source: llm` with `checked_against_abstract: false`, and fields marked `source: user` are never overwritten:
+
+```json
+{
+  "mcpServers": {
+    "citevault": {
+      "command": "citevault",
+      "args": ["mcp", "--lib", "/path/to/your/library"],
+      "env": {
+        "CITEVAULT_EMAIL": "you@institution.edu"
+      }
+    }
+  }
+}
+```
+
 ### Run Tests
 ```bash
 # Run all Python + frontend tests and TypeScript check

@@ -222,6 +222,7 @@ my-reading-list/
 | `citevault export --format bibtex\|ris\|csl-json` | Export bibliography for LaTeX, Pandoc, Word, or Markdown |
 | `citevault files export --out ./pdfs --dry-run` | Export human-named copies/symlinks (`{year}_{author}_{topic}.pdf`) without renaming SHA-256 blobs |
 | `citevault reindex` | Rebuild `.citevault/index.db` from `records/*.yaml` and `notes/*.md` |
+| `citevault mcp --lib ~/my-reading-list` | Start the Model Context Protocol (MCP) server over stdio for AI assistants |
 
 ### Provenance & Verification Tracking
 Every record in `records/<cite_key>.yaml` tracks where fields came from (`_provenance`) and whether summaries or LLM-assisted notes have been checked against the abstract (`verification`):
